@@ -35,7 +35,14 @@ export type LookupRequest = {chapterId:string;locale:Locale;revision:number;star
 export type LookupPassage = {source:TextSpan&{text:string};target:TextSpan&{text:string;breaks?:number[]};highlights:TextSpan[];found?:TextSpan[]};
 export type ComparisonFocus = Record<Locale,TextSpan&{text:string;revision:number}>;
 export type LookupResult = {status:"match"|"uncertain"|"context-only"|"unavailable"|"stale"|"pending"|"missing";
-  targetLocale:Locale;targetRevision?:number;sourceBreaks?:number[];unmatchedSource?:TextSpan[];partial?:boolean;passages:LookupPassage[]};
+  targetLocale:Locale;targetRevision?:number;sourceBreaks?:number[];unmatchedSource?:TextSpan[];partial?:boolean;phraseSuggestion?:string;passages:LookupPassage[]};
+export function lookupStatusMessage(result:Pick<LookupResult,'status'|'partial'|'unmatchedSource'|'passages'|'phraseSuggestion'>,locale:Locale):string|undefined{
+  const L=(vi:string,en:string)=>locale==='vi'?vi:en;
+  if(result.partial&&result.passages.some(p=>p.highlights.length))return L('Phần được tô sáng là phần tìm được; phần còn lại của vùng chọn chưa có đối ứng tin cậy.','The highlighted part was found; the rest of the selection has no reliable counterpart.');
+  if(result.unmatchedSource?.length&&result.passages.length)return L('Một phần vùng chọn chưa có đối ứng tin cậy. Phần tìm được bên dưới chỉ dùng để đối chiếu ngữ cảnh.','Part of the selection has no reliable counterpart. Use the passage below as context.');
+  if(result.status==='context-only'&&result.phraseSuggestion)return L(`Chưa tách được từ riêng lẻ; đối ứng thuộc cả cụm "${result.phraseSuggestion}". Hãy chọn cả cụm để tra.`,`This word belongs to the phrase "${result.phraseSuggestion}". Select the whole phrase to look it up.`);
+  return ({missing:L('Phần này chưa có bản đối ứng.','This section has no counterpart edition.'),pending:L('Dữ liệu đối ứng của chương chưa sẵn sàng.','Alignment data for this chapter is not ready yet.'),stale:L('Nội dung đã thay đổi. Hãy tải lại bản đọc để tra đúng phiên bản.','The text has changed. Reload this edition to look up the current version.'),unavailable:L('Chưa tìm được phần tương ứng trong bản còn lại.','No corresponding passage was found in the other edition.'),"context-only":L('Chưa tìm được từ tương ứng trực tiếp. Bạn có thể đối chiếu câu bên dưới.','No direct word counterpart was found. Compare the sentence below.')} as Partial<Record<LookupResult['status'],string>>)[result.status];
+}
 
 export function validateLookupRequest(value:unknown):LookupRequest {
   const r=value as LookupRequest;
@@ -627,7 +634,7 @@ function lookupBase(artifact:AlignmentArtifact,request:LookupRequest,useLabels:b
     if(around)return {status:'context-only',targetLocale,targetRevision:target.revision,passages:[{source:{start:request.start,end:request.end,text:request.text},target:{...around,text:target.text.slice(around.start,around.end),breaks:target.breaks?.filter(b=>b>around.start&&b<around.end)},highlights:[]}],unmatchedSource:[{start:request.start,end:request.end}]};
     return empty("unavailable");
   }
-  let uncertain=remaining.some(s=>source.text.slice(s.start,s.end).trim()),hasWords=false,incompleteWords=false,weakest=1,partial=false;
+  let uncertain=remaining.some(s=>source.text.slice(s.start,s.end).trim()),hasWords=false,incompleteWords=false,weakest=1,partial=false,phraseSuggestion:string|undefined;
   const passages:LookupPassage[]=[];
   const contexts:TextSpan[]=[];
   const unmatchedSource:TextSpan[]=[],full:boolean[]=[];
@@ -779,7 +786,10 @@ function lookupBase(artifact:AlignmentArtifact,request:LookupRequest,useLabels:b
             if(left&&right&&left.end>right.start)return null;
             if((target.text.slice(lo,hi).match(/[\p{L}\p{M}\p{N}]+/gu)?.length??0)>Math.max(6,3*content.length+2))return null;
             const gap=[...target.text.slice(lo,hi).matchAll(/[\p{L}\p{M}\p{N}]+(?:['’-][\p{L}\p{M}\p{N}]+)*/gu)].map(m=>({start:lo+m.index,end:lo+m.index+m[0].length}));
-            const free=gap.map(w=>!claimedByOthers.some(c=>c.start<w.end&&c.end>w.start));
+            // Disjoint phrase pairs and written labels also claim target words so projection does not steal translated neighbours ("pardon" vs "rộng rãi").
+            const phraseClaims=(g.phrasePairs??[]).filter(p=>!(p[locale].start<request.end&&p[locale].end>request.start)&&(source.text.slice(p[locale].start,p[locale].end).match(/[\p{L}\p{M}\p{N}]+/gu)?.length??0)<=3&&p.score>=.65&&p.margin>=.15&&!onlyFunctionWords(source.text.slice(p[locale].start,p[locale].end),locale)).map(p=>p[targetLocale]);
+            const labelClaims=(g.labelled??[]).filter(p=>!(p[locale].start<request.end&&p[locale].end>request.start)&&!onlyFunctionWords(source.text.slice(p[locale].start,p[locale].end),locale)).map(p=>p[targetLocale]);
+            const free=gap.map(w=>![...claimedByOthers,...phraseClaims,...labelClaims].some(c=>c.start<w.end&&c.end>w.start));
             let run:TextSpan[]=[],bestRun:TextSpan[]=[];
             gap.forEach((w,i)=>{if(free[i]&&!/[.!?;:…\n]|\(\d{1,3}\)/u.test(i>0&&run.length?target.text.slice(run.at(-1)!.end,w.start):'')){run.push(w);}else{if(run.length>bestRun.length)bestRun=run;run=free[i]?[w]:[];}});
             if(run.length>bestRun.length)bestRun=run;
@@ -841,6 +851,21 @@ function lookupBase(artifact:AlignmentArtifact,request:LookupRequest,useLabels:b
     // A selection inside one pair whose words the links left partly unmatched: the pair answers it (the unmatched words are all inside the pair).
     if(lab?.inner&&incompleteWords&&!already.incomplete&&unmatchedSource.slice(already.unmatched).every(u=>lab.covered.some(c=>c.start<=u.start&&c.end>=u.end))){
       highlights=[{...lab.spans[0]}];coveredWords.push(...lab.covered);uncertain=true;incompleteWords=already.incomplete;unmatchedSource.length=already.unmatched;sentences.unmatched=undefined;looseWords=false;
+    }
+    // A strict sub-selection inside a short confident multi-word source phrase whose whole target is covered while another word in that phrase links elsewhere inside that target belongs to the whole phrase, not the sub-word alone ("reason" inside "For this reason" ↔ "Bởi vậy").
+    if(groups.length===1&&!poem&&g.kind!=='lexical'&&!named&&!sentences.spans.length&&!found&&highlights.length===1){
+      const edge=/[\s"“”‘’«»'\-–—,.;:!?()\[\]…]/u;
+      let tStart=request.start,tEnd=request.end;
+      while(tStart<tEnd&&edge.test(source.text[tStart]))tStart++;
+      while(tEnd>tStart&&edge.test(source.text[tEnd-1]))tEnd--;
+      const hyphenCut=(tStart>0&&source.text[tStart-1]==='-')||source.text[tEnd]==='-';
+      const enclosing=tEnd>tStart&&!hyphenCut?g.phrasePairs?.filter(p=>p.from===locale&&p[locale].start<=tStart&&p[locale].end>=tEnd&&(p[locale].start<tStart||p[locale].end>tEnd)&&(source.text.slice(p[locale].start,p[locale].end).match(/[\p{L}\p{M}\p{N}]+/gu)?.length??0)>=2&&(source.text.slice(p[locale].start,p[locale].end).match(/[\p{L}\p{M}\p{N}]+/gu)?.length??0)<=4&&p.score>=.65&&p.margin>=.15).sort((a,b)=>(a[locale].end-a[locale].start)-(b[locale].end-b[locale].start)||b.score-a.score)[0]:undefined;
+      const capName=(s:string)=>/\p{Lu}[\p{L}\p{M}'’-]*\s+\p{Lu}/u.test(s);
+      if(enclosing&&highlights[0].start<=enclosing[targetLocale].start&&highlights[0].end>=enclosing[targetLocale].end&&!capName(source.text.slice(enclosing[locale].start,enclosing[locale].end))&&!capName(target.text.slice(enclosing[targetLocale].start,enclosing[targetLocale].end))){
+        const rawOwn=g.links.filter(l=>l[locale][0]<tEnd&&l[locale][1]>tStart&&l.score>=.03).map(l=>wordSpan(target.text,...l[targetLocale],g[targetLocale]));
+        const otherInPhrase=rawOwn.length>0&&g.links.some(l=>(l[locale][1]<=tStart||l[locale][0]>=tEnd)&&l[locale][0]>=enclosing[locale].start&&l[locale][1]<=enclosing[locale].end&&l.score>=.5&&!/^(?:a|an|the)$/iu.test(source.text.slice(...l[locale]))&&l[targetLocale][0]>=enclosing[targetLocale].start&&l[targetLocale][1]<=enclosing[targetLocale].end&&!rawOwn.some(o=>o.start<l[targetLocale][1]&&o.end>l[targetLocale][0]));
+        if(otherInPhrase){highlights=[];phraseSuggestion=source.text.slice(enclosing[locale].start,enclosing[locale].end);}
+      }
     }
     hasWords ||= highlights.length>0;
     uncertain ||= g.score<.82||g.margin<.015;
@@ -947,5 +972,5 @@ function lookupBase(artifact:AlignmentArtifact,request:LookupRequest,useLabels:b
       if(wholeBefore)p.highlights=[{start,end}];
     }
   }
-  return {status:hasWords?(uncertain?"uncertain":"match"):"context-only",targetLocale,targetRevision:target.revision,sourceBreaks:source.breaks?.filter(b=>b>request.start&&b<request.end),passages:joined,...(unmatchedSource.length?{unmatchedSource}:{}),...(partial?{partial:true}:{})};
+  return {status:hasWords?(uncertain?"uncertain":"match"):"context-only",targetLocale,targetRevision:target.revision,sourceBreaks:source.breaks?.filter(b=>b>request.start&&b<request.end),passages:joined,...(unmatchedSource.length?{unmatchedSource}:{}),...(partial?{partial:true}:{}),...(!hasWords&&phraseSuggestion?{phraseSuggestion}:{})};
 }
