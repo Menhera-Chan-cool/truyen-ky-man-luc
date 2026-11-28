@@ -2,6 +2,8 @@ import table from "../data/sino-pinyin.json";
 // Chinese names stand in Sino-Vietnamese in the Vietnamese edition ("Chương Hàm") and in pinyin in the English one ("Zhang Han"): two readings of the same characters.
 // src/data/sino-pinyin.json maps each Sino-Vietnamese syllable to the pinyin syllables (no tones) of the characters it reads, from Unihan (see docs/UNIHAN-NOTICE.md).
 const toPinyin=table as Record<string,string[]>;
+// Common classical Sino-Vietnamese readings missing from Unihan's kVietnamese (e.g. UNIHAN-NOTICE).
+const extraReadings:Record<string,string[]>={khương:['jiang'],tề:['qi'],dị:['yi'],hy:['xi']};
 let toVi:Map<string,string[]>|null=null;
 // Unihan spells the readings "kí", "lí", "hi", "thuỷ"; books write "ký", "lý", "hy", "thủy": the same syllables. A syllable is looked up under its own spelling, then under the other one.
 const I_Y:Record<string,string>={"í":"ý","ì":"ỳ","ỉ":"ỷ","ĩ":"ỹ","ị":"ỵ","i":"y"},Y_I=Object.fromEntries(Object.entries(I_Y).map(([i,y])=>[y,i]));
@@ -15,8 +17,9 @@ export function spellings(s:string):string[]{
   if(last==="y"&&U_Y[s.at(-2)!]&&s.at(-3)!=="q")out.push(s.slice(0,-2)+"u"+U_Y[s.at(-2)!]);
   return out;
 }
-const readingsOf=(syllable:string)=>{for(const k of spellings(syllable)){const r=toPinyin[k];if(r)return r;}return undefined;};
-const reverse=()=>{if(toVi)return toVi;toVi=new Map();for(const [v,ps] of Object.entries(toPinyin))for(const p of ps)for(const form of spellings(v))if(!toVi.get(p)?.includes(form))toVi.set(p,[...(toVi.get(p)??[]),form]);return toVi;};
+const readingsOf=(syllable:string)=>{for(const k of spellings(syllable)){const r=toPinyin[k],x=extraReadings[k];if(r&&x)return [...new Set([...r,...x])];if(r||x)return r??x;}return undefined;};
+const reverse=()=>{if(toVi)return toVi;toVi=new Map();for(const map of [toPinyin,extraReadings])for(const [v,ps] of Object.entries(map))for(const p of ps)for(const form of spellings(v))if(!toVi.get(p)?.includes(form))toVi.set(p,[...(toVi.get(p)??[]),form]);return toVi;};
+export const hasSinoReading=(syllable:string)=>Boolean(readingsOf(syllable));
 const letters=(s:string)=>s.normalize("NFD").replace(/\p{M}/gu,"").replace(/[đĐ]/g,m=>m==="đ"?"d":"D").toLowerCase().replace(/[^a-z]/g,"");
 export const viSyllables=(name:string)=>(name.normalize("NFC").match(/[\p{L}\p{M}]+/gu)??[]).map(w=>w.toLowerCase());
 /** The Vietnamese syllables read as the pinyin string (every syllable known, the concatenation of one pinyin reading each equal to the string). */

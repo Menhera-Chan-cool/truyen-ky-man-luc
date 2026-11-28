@@ -1,8 +1,8 @@
 import type {Locale} from "./types";
-import {annotatedNote,notePair,structureLookup} from './novel-lookup-structure';
+import {alignmentStructure,annotatedNote,notePair,structureLookup} from './novel-lookup-structure';
 import {poetryLookup,poetryScope,poetryContext,poetryLabelled} from './novel-poetry-lookup';
 import {selectionLookup,partialKept,longSelection} from './novel-lookup-selection';
-import {viSyllables,viMatchesPinyin,pinyinSegments,vietnameseReadings} from './sino-names';
+import {viSyllables,viMatchesPinyin,pinyinSegments,vietnameseReadings,hasSinoReading} from './sino-names';
 export const alignmentCodec = "reader-dom-1";
 export type TextSpan = {start:number;end:number};
 export type PoetryCorrespondence=Record<Locale,TextSpan[]>&{score:number;evidence:'direct-window'|'surrounding-window'};
@@ -348,12 +348,17 @@ const titledNames=[
  {en:/\b(?:hegemon|king)\b/i,vi:/(?:^|\s)(?:bá\s+vương|vương|vua)(?=\s|$)/iu,enTitle:'(?:Hegemon|King)',viTitle:'(?:bá\\s+vương|vương|vua)'},
  {en:/\bemperor\b/i,vi:/(?:^|\s)(?:hoàng\s+đế|đế|vua)(?=\s|$)/iu,enTitle:'Emperor',viTitle:'(?:hoàng\\s+đế|đế|vua)'},
  {en:/\bduke\b/i,vi:/(?:^|\s)(?:quốc\s+công|công)(?=\s|$)/iu,enTitle:'Duke',viTitle:'(?:quốc\\s+công|công)'},
+ {en:/\blord\b/i,vi:/(?:^|\s)(?:ông|công)(?=\s|$)/iu,enTitle:'Lord',viTitle:'(?:ông|công)'},
+ {en:/\bmaster\b/i,vi:/(?:^|\s)(?:tiên\s+sinh|thầy|cụ)(?=\s|$)/iu,enTitle:'Master',viTitle:'(?:tiên\\s+sinh|thầy|cụ)'},
+ {en:/\blady\b/i,vi:/(?:^|\s)(?:phu\s+nhân|nương(?:\s+tử)?|bà)(?=\s|$)/iu,enTitle:'Lady',viTitle:'(?:phu\\s+nhân|nương(?:\\s+tử)?|bà)'},
+ {en:/\bgeneral\b/i,vi:/(?:^|\s)(?:tướng\s+quân|tướng)(?=\s|$)/iu,enTitle:'General',viTitle:'(?:tướng\\s+quân|tướng)'},
 ];
+const nameRank=/^(?:hegemon|king|emperor|duke|lord|master|lady|general|bá|vương|vua|hoàng|đế|quốc|công|ông|tiên|sinh|thầy|cụ|phu|nhân|nương|tử|bà|tướng|quân|of)$/iu;
 function nameSelection(text:string){
  const words=text.match(/[\p{L}\p{M}]+(?:['’][\p{L}\p{M}]+)*/gu)??[];
   if(words.length<2||words.length>6)return false;
   const hasTitle=titledNames.some(t=>t.vi.test(text)||t.en.test(text));
-  if(hasTitle){const rank=/^(?:hegemon|king|emperor|duke|bá|vương|vua|hoàng|đế|quốc|công|of)$/iu;return words.some(w=>/^\p{Lu}/u.test(w)&&!rank.test(w))&&words.every(w=>/^\p{Lu}/u.test(w)||rank.test(w));}
+  if(hasTitle)return words.some(w=>/^\p{Lu}/u.test(w)&&!nameRank.test(w))&&words.every(w=>/^\p{Lu}/u.test(w)||nameRank.test(w));
   return /^\p{Lu}/u.test(words[0]!)&&/^\p{Lu}/u.test(words.at(-1)!)&&words.filter(w=>/^\p{Lu}/u.test(w)).length>=2;
 }
 // Smallest target stretch that can hold the unresolved source: the gap between the nearest trusted pairs on each side
@@ -377,12 +382,15 @@ function groundedContext(g:AlignmentArtifact['groups'][number],locale:Locale,tar
 }
 function nameTargets(spans:TextSpan[],request:LookupRequest,target:string,bounds:TextSpan,targetLocale:Locale){
  if(!nameSelection(request.text))return spans;
- const title=titledNames.find(t=>request.locale==='en'?t.en.test(request.text):t.vi.test(request.text));
+ const titles=titledNames.filter(t=>request.locale==='en'?t.en.test(request.text):t.vi.test(request.text));
  return spans.filter(s=>/\p{Lu}/u.test(target.slice(s.start,s.end))).map(s=>{
-  if(!title)return s;const pattern=targetLocale==='vi'?title.viTitle:title.enTitle;
-  const before=target.slice(bounds.start,s.start),after=target.slice(s.end,bounds.end);
-  const left=new RegExp('(?:^|\\s)('+pattern+')\\s+$','iu').exec(before),right=new RegExp('^\\s+('+pattern+')(?![\\p{L}\\p{M}])','iu').exec(after);
-  return {start:left?bounds.start+left.index+(left[0].length-left[0].trimStart().length):s.start,end:right?s.end+right[0].length:s.end};
+  for(const title of titles){
+   const pattern=targetLocale==='vi'?title.viTitle:title.enTitle;
+   const before=target.slice(bounds.start,s.start),after=target.slice(s.end,bounds.end);
+   const left=new RegExp('(?:^|\\s)('+pattern+')\\s+$','iu').exec(before),right=new RegExp('^\\s+('+pattern+')(?![\\p{L}\\p{M}])','iu').exec(after);
+   if(left||right)return {start:left?bounds.start+left.index+(left[0].length-left[0].trimStart().length):s.start,end:right?s.end+right[0].length:s.end};
+  }
+  return s;
  });
 }
 function shortBlock(edition:AlignmentArtifact['editions'][Locale],span:TextSpan){
@@ -439,9 +447,11 @@ export function lookupArtifact(artifact:AlignmentArtifact,request:LookupRequest)
   if(artifact.chapterId!==request.chapterId||source.revision!==request.revision||request.start<0||request.end<=request.start||request.end>source.text.length||source.text.slice(request.start,request.end)!==request.text)return empty("stale");
   if(request.end-request.start>2000)throw RangeError("Selection too long");
   const result=settle(absorbSentences(artifact,request,selectionLookup(artifact,request,lookupSingle)),target);
-  // The name rules answer story text; inside a note or a caption paired with one, the paired note is shown as it is.
-  if(!notePair(artifact,request)){
-    const named=noteTermAnswer(artifact,result,request)??sameNameAnswer(result,request,target.text)??sinoNameAnswer(result,request,target.text);if(named)return named;
+  // The name rules answer story text; inside a note caption or whole note, the paired note is shown as it is, while selections past the note caption still check Sino-Vietnamese readings.
+  const np=notePair(artifact,request),inNoteBody=!!np&&request.end-request.start<np.source.end-np.source.start&&(!np.source.label||request.start>np.source.label.end);
+  if(!np||inNoteBody){
+    const named=(!np?noteTermAnswer(artifact,result,request)??sameNameAnswer(result,request,target.text):null)??sinoNameAnswer(result,request,target.text)??sinoLinkCheck(artifact,result,request,source.text,target.text);
+    if(named)return named;
   }
   if(result.status==='context-only'||result.status==='unavailable'||!result.passages.length){
     const note=annotatedNote(artifact,request);
@@ -469,17 +479,33 @@ function closeQuotes(result:LookupResult,target:AlignmentArtifact['editions'][Lo
 export type NoteTerm={vi:string;en:string};
 const noteTerms=new WeakMap<AlignmentArtifact,NoteTerm[]>();
 const foldAccents=(s:string)=>s.normalize('NFD').replace(/\p{M}/gu,'').replace(/đ/g,'d').replace(/Đ/g,'D').toLowerCase().replace(/[^a-z0-9 ]/g,'').trim();
+function splitListPairs(viWord:string,enWord:string):NoteTerm[]{
+  const split=(s:string)=>s.split(/\s*(?:,\s*(?:and|or|và|hoặc)\b|,|\b(?:and|or|và|hoặc)\b)\s*/iu).map(x=>x.trim()).filter(Boolean);
+  const cleanEn=(s:string)=>s.replace(/^(?:a|an|the)\s+/i,'').trim();
+  const vs=split(viWord),es=split(enWord).map(cleanEn),count=(s:string)=>s.match(/[\p{L}\p{M}\p{N}]+/gu)?.length??0;
+  if(vs.length<2||vs.length>3||vs.length!==es.length||vs.some(x=>count(x)>6)||es.some(x=>count(x)>6))return [];
+  const scorePair=(vi:string,en:string)=>{
+    const caps=(en.match(/\p{Lu}[\p{L}\p{M}'’]*/gu)??[]).filter(w=>!/^(?:A|An|The|Of|And|Or)$/.test(w));
+    const segs=new Set(caps.flatMap(c=>pinyinSegments(c).flat())),folds=new Set(caps.map(foldAccents).filter(x=>x.length>=2));
+    return viSyllables(vi).filter(v=>folds.has(foldAccents(v))||[...segs].some(s=>vietnameseReadings(s).has(v))).length;
+  };
+  const perms:number[][]=[];const used=new Set<number>();
+  const gen=(acc:number[])=>{if(acc.length===vs.length){perms.push(acc);return;}for(let i=0;i<es.length;i++)if(!used.has(i)){used.add(i);gen([...acc,i]);used.delete(i);}};
+  gen([]);
+  const scored=perms.map(p=>({p,s:p.reduce((n,ei,vi)=>n+scorePair(vs[vi],es[ei]),0)})).sort((a,b)=>b.s-a.s);
+  if(scored[0].s<=0||scored.length>1&&scored[0].s===scored[1].s)return [];
+  return scored[0].p.map((ei,vi)=>({vi:vs[vi],en:es[ei]}));
+}
 export function noteTermsOf(a:AlignmentArtifact):NoteTerm[]{
   const known=noteTerms.get(a);if(known)return known;
   const text={vi:a.editions.vi.text,en:a.editions.en.text},out:NoteTerm[]=[];
   const head=(note:string)=>{const m=/^\s*\((\d{1,3})\)\s*([^:：]{1,90})[:：]/u.exec(note);return m?{n:+m[1],word:m[2].replace(/\s*\((?:\?|\d)[^)]*\)\s*/g,' ').trim().replace(/[ .,;]+$/,'')}:null;};
-  const before=(l:'vi'|'en',n:number,term:string)=>{const marks=[...text[l].matchAll(new RegExp('(?<=[\\p{L}\\p{N})])\\s?\\('+n+'\\)','gu'))];if(marks.length!==1||!foldAccents(term))return false;return foldAccents(text[l].slice(Math.max(0,marks[0].index!-term.length-60),marks[0].index!)).includes(foldAccents(term));};
+  const before=(l:'vi'|'en',n:number,term:string)=>{const defs=new Set(alignmentStructure(a,l).notes.map(x=>x.start)),marks=[...text[l].matchAll(new RegExp('(?<=[\\p{L}\\p{N})])\\s?\\('+n+'\\)','gu'))].filter(m=>!defs.has(m.index!+m[0].indexOf('(')));if(marks.length!==1||!foldAccents(term))return false;return foldAccents(text[l].slice(Math.max(0,marks[0].index!-term.length-60),marks[0].index!)).includes(foldAccents(term));};
   for(const p of a.notePairs??[]){
-    const v=head(text.vi.slice(p.vi.start,p.vi.end)),e=head(text.en.slice(p.en.start,p.en.end));if(!v||!e)continue;
-    const count=(s:string)=>s.match(/[\p{L}\p{M}\p{N}]+/gu)?.length??0;if(count(v.word)>6||count(e.word)>6||/[.!?]/.test(v.word+e.word))continue;
-    const alias=/^(.*?)\s*\(([^)]{2,40})\)$/.exec(e.word),english=alias&&!/\d/.test(alias[2])?[alias[1].trim(),alias[2].trim()]:[e.word];
-    // A list headword ("Dương Thành, Hạ Sái" against "Xiacai and Yangcheng") is kept whole: the two editions need not list its items in the same order.
-    for(const q of english.map(en=>({vi:v.word,en})))if(q.vi&&q.en&&foldAccents(q.vi)!==foldAccents(q.en)&&before('vi',v.n,q.vi)&&before('en',e.n,q.en))out.push(q);
+    const v=head(text.vi.slice(p.vi.start,p.vi.end)),e=head(text.en.slice(p.en.start,p.en.end));if(!v||!e||/[.!?]/.test(v.word+e.word))continue;
+    const count=(s:string)=>s.match(/[\p{L}\p{M}\p{N}]+/gu)?.length??0;
+    const whole:NoteTerm[]=count(v.word)<=6&&count(e.word)<=6?(()=>{const alias=/^(.*?)\s*\(([^)]{2,40})\)$/.exec(e.word),english=alias&&!/\d/.test(alias[2])?[alias[1].trim(),alias[2].trim()]:[e.word];return english.map(en=>({vi:v.word,en}));})():[];
+    for(const q of [...whole,...splitListPairs(v.word,e.word)])if(q.vi&&q.en&&foldAccents(q.vi)!==foldAccents(q.en)&&before('vi',v.n,q.vi)&&before('en',e.n,q.en)&&!out.some(x=>x.vi===q.vi&&x.en===q.en))out.push(q);
   }
   noteTerms.set(a,out);return out;
 }
@@ -493,8 +519,15 @@ function noteTermAnswer(a:AlignmentArtifact,result:LookupResult,request:LookupRe
   result.passages.forEach((p,passage)=>{const t=targetText.slice(p.target.start,p.target.end).toLowerCase();
     for(let i=t.indexOf(low);i>=0;i=t.indexOf(low,i+1)){if(/[\p{L}\p{N}]/u.test(t[i-1]??'')||/[\p{L}\p{N}]/u.test(t[i+low.length]??''))continue;found.push({passage,span:{start:p.target.start+i,end:p.target.start+i+low.length}});}});
   if(found.length!==1)return null;
-  const at=found[0],hit=result.passages[at.passage].highlights.some(h=>h.start<at.span.end&&h.end>at.span.start);
-  if(hit)return null;
+  const at=found[0],hs=result.passages[at.passage].highlights;
+  // Keep any existing full/disjoint/match highlight; only replace strictly narrower sub-highlights missing words of the selection (e.g. "Qi" inside "Jiang of Qi").
+  if(hs.some(h=>h.start<at.span.end&&h.end>at.span.start)){
+    const words=(s:string,loc:Locale)=>(s.match(/[\p{L}\p{M}\p{N}]+/gu)??[]).filter(w=>!onlyFunctionWords(w,loc));
+    const hsCount=hs.reduce((n,h)=>n+words(targetText.slice(h.start,h.end),o).length,0),reqCount=words(request.text,l).length,wantCount=words(wanted[0],o).length;
+    const strictInside=result.status!=='match'&&hs.every(h=>h.start>=at.span.start&&h.end<=at.span.end)&&hs.some(h=>h.end-h.start<at.span.end-at.span.start);
+    const coordinated=/[,;]|(?:\s|^)(?:and|or|và|hoặc)(?=\s|$)/iu.test(wanted[0])&&!/[,;]|(?:\s|^)(?:and|or|và|hoặc)(?=\s|$)/iu.test(request.text);
+    if(!strictInside||coordinated||hsCount>=reqCount||wantCount>reqCount+1)return null;
+  }
   return {...result,status:'uncertain',passages:result.passages.map((p,i)=>i===at.passage?{...p,highlights:[at.span]}:p)};
 }
 // A capitalised name the system left without a highlight is highlighted when the same name, ignoring accents ("Hàm Tử" = "Ham Tu"), stands once, capitalised, in the context it returned.
@@ -517,33 +550,52 @@ function sameNameAnswer(result:LookupResult,request:LookupRequest,targetText:str
   if(found.length!==1)return null;
   return {...result,status:'uncertain',passages:result.passages.map((p,i)=>i===found[0].passage?{...p,highlights:[found[0].span]}:p)};
 }
-// A Chinese name the system left without a highlight: "Chương Hàm" and "Zhang Han" read the same characters (Sino-Vietnamese and pinyin). The highlight goes to the one capitalised name of the context
-// whose syllables correspond, one by one, through the Unihan readings; with two candidates, or one that does not fit every syllable, nothing is highlighted.
-function sinoNameAnswer(result:LookupResult,request:LookupRequest,targetText:string):LookupResult|null{
-  const name=request.text.trim();
-  if(result.status!=='context-only'||!result.passages.length||result.passages.some(p=>p.highlights.length)||!/^\p{Lu}/u.test(name)||/[.!?;:…\n]/u.test(name)||(name.match(/[\p{L}\p{M}'’]+/gu)?.length??0)>4)return null;
-  const found=new Map<string,{passage:number;span:TextSpan}>(),add=(passage:number,start:number,end:number)=>found.set(start+':'+end,{passage,span:{start,end}});
-  const segments=request.locale==='en'?pinyinSegments(name):[],syllables=request.locale==='vi'?viSyllables(name):[];
-  if(request.locale==='en'&&!segments.length)return null;
-  result.passages.forEach((p,passage)=>{
-    const text=targetText.slice(p.target.start,p.target.end),at=p.target.start;
-    if(request.locale==='vi'){
+function findSinoMatches(name:string,locale:Locale,targets:{span:TextSpan}[],targetText:string,exclude?:TextSpan){
+  const found=new Map<string,{index:number;span:TextSpan}>();
+  const add=(index:number,start:number,end:number)=>{if(!exclude||end<=exclude.start||start>=exclude.end)found.set(start+':'+end,{index,span:{start,end}});};
+  const segments=locale==='en'?pinyinSegments(name):[],syllables=locale==='vi'?viSyllables(name):[];
+  if(locale==='en'&&!segments.length)return found;
+  targets.forEach((p,index)=>{
+    const text=targetText.slice(p.span.start,p.span.end),at=p.span.start;
+    if(locale==='vi'){
       const tokens=[...text.matchAll(/\p{Lu}[\p{L}\p{M}'’]*/gu)].map(m=>({start:m.index!,end:m.index!+m[0].length}));
       for(let i=0;i<tokens.length;i++)for(let j=i;j<Math.min(i+4,tokens.length);j++){
         if(j>i&&text.slice(tokens[j-1].end,tokens[j].start)!==' ')break;
-        if(viMatchesPinyin(syllables,text.slice(tokens[i].start,tokens[j].end)))add(passage,at+tokens[i].start,at+tokens[j].end);
+        if(viMatchesPinyin(syllables,text.slice(tokens[i].start,tokens[j].end)))add(index,at+tokens[i].start,at+tokens[j].end);
       }
     }else{
       const tokens=[...text.matchAll(/[\p{L}\p{M}]+/gu)].map(m=>({start:m.index!,end:m.index!+m[0].length,word:m[0].normalize('NFC').toLowerCase()}));
       for(const seg of segments)for(let i=0;i+seg.length<=tokens.length;i++){
         if(!/\p{Lu}/u.test(text[tokens[i].start])||seg.some((s,k)=>(k>0&&text.slice(tokens[i+k-1].end,tokens[i+k].start)!==' ')||!vietnameseReadings(s).has(tokens[i+k].word)))continue;
-        add(passage,at+tokens[i].start,at+tokens[i+seg.length-1].end);
+        add(index,at+tokens[i].start,at+tokens[i+seg.length-1].end);
       }
     }
   });
+  return found;
+}
+// A Chinese name the system left without a highlight: "Chương Hàm" and "Zhang Han" read the same characters (Sino-Vietnamese and pinyin). The highlight goes to the one capitalised name of the context
+// whose syllables correspond, one by one, through the Unihan readings; with two candidates, or one that does not fit every syllable, nothing is highlighted.
+function sinoNameAnswer(result:LookupResult,request:LookupRequest,targetText:string):LookupResult|null{
+  const name=request.text.trim();
+  if(result.status!=='context-only'||!result.passages.length||result.passages.some(p=>p.highlights.length)||!/^\p{Lu}/u.test(name)||/[.!?;:…\n]/u.test(name)||(name.match(/[\p{L}\p{M}'’]+/gu)?.length??0)>4)return null;
+  const found=findSinoMatches(name,request.locale,result.passages.map(p=>({span:p.target})),targetText);
   if(found.size!==1)return null;
   const only=[...found.values()][0];
-  return {...result,status:'uncertain',passages:result.passages.map((p,i)=>i===only.passage?{...p,highlights:[only.span]}:p)};
+  return {...result,status:'uncertain',passages:result.passages.map((p,i)=>i===only.index?{...p,highlights:[only.span]}:p)};
+}
+// A single capitalised Sino-Vietnamese/pinyin name linked to another capitalised name that reads different characters ("Khương" -> "Qi") either moves to its unique reading ("Jiang") or drops when the other reads someone else in the passage.
+function sinoLinkCheck(a:AlignmentArtifact,result:LookupResult,request:LookupRequest,sourceText:string,targetText:string):LookupResult|null{
+  const hi=result.passages.filter(p=>p.highlights.length);if(result.status==='context-only'||result.status==='stale'||result.status==='unavailable'||hi.length!==1||hi[0].highlights.length!==1)return null;
+  const overlaps=(s:TextSpan)=>a.poems?.some(p=>p[request.locale].start<s.end&&p[request.locale].end>s.start)||a.poetryScopes?.[request.locale].some(p=>p.start<s.end&&p.end>s.start);
+  if(overlaps(request))return null;
+  const src=request.text.trim(),p=hi[0],h=p.highlights[0],tgt=targetText.slice(h.start,h.end).trim(),cap=/^\p{Lu}[\p{L}\p{M}'’]*$/u;
+  if(!cap.test(src)||!cap.test(tgt)||foldAccents(src)===foldAccents(tgt))return null;
+  const [vi,en]=request.locale==='vi'?[src,tgt]:[tgt,src],syl=viSyllables(vi);
+  if(syl.length!==1||!hasSinoReading(syl[0])||!pinyinSegments(en).length||viMatchesPinyin(syl,en))return null;
+  const repl=findSinoMatches(src,request.locale,result.passages.map(q=>({span:q.target})),targetText);
+  if(repl.size===1){const only=[...repl.values()][0];return {...result,status:'uncertain',passages:result.passages.map((q,i)=>i===only.index?{...q,highlights:[only.span]}:{...q,highlights:[]})};}
+  if(!repl.size&&findSinoMatches(tgt,request.locale==='vi'?'en':'vi',[{span:p.source}],sourceText,request).size)return {...result,status:'context-only',passages:result.passages.map(q=>({...q,highlights:[]}))};
+  return null;
 }
 // A selection in text no group holds lies between two groups of one section; their target text around that point is its context:
 // the text between them nobody claims, or, when they touch, both of them.
@@ -750,11 +802,11 @@ function lookupBase(artifact:AlignmentArtifact,request:LookupRequest,useLabels:b
     }
     const inferredTitle=titledNames.some(t=>locale==='en'?t.en.test(request.text)&&highlights.some(s=>t.vi.test(target.text.slice(s.start,s.end))):t.vi.test(request.text)&&highlights.some(s=>t.en.test(target.text.slice(s.start,s.end))));
     let looseWords=false;
-    if(!named&&!inferredTitle&&(request.text.match(/[\p{L}\p{M}]+/gu)?.length??0)>1){
+    if(!named&&(request.text.match(/[\p{L}\p{M}]+/gu)?.length??0)>1){
       const from=Math.max(request.start,g[locale].start),end=Math.min(request.end,g[locale].end);
       const selected=[...source.text.slice(from,end).matchAll(/[\p{L}\p{M}]+/gu)].map(m=>({start:from+m.index,end:from+m.index+m[0].length}));
       const missing=selected.filter(w=>/\p{L}/u.test(source.text.slice(w.start,w.end))&&!onlyFunctionWords(source.text.slice(w.start,w.end),locale)&&![...coveredWords,...sentences.covered].some(s=>s.start<=w.start&&s.end>=w.end));
-      if(missing.length){
+      if(missing.length&&!(inferredTitle&&missing.every(w=>nameRank.test(source.text.slice(w.start,w.end))))){
         // A phrase inside one sentence whose content is mostly anchored keeps its highlight as an uncertain suggestion; a lone unlinked word does not erase it.
         const wordsOf=(w:TextSpan)=>source.text.slice(w.start,w.end),content=selected.filter(w=>/\p{L}/u.test(wordsOf(w))&&!onlyFunctionWords(wordsOf(w),locale));
         const essential=missing.some(w=>/^(?:not|never|no|không|chưa|chẳng|đừng)$/iu.test(wordsOf(w)));

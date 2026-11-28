@@ -110,7 +110,8 @@ def build_glossary(artifact, structures=None):
         return any(any(_contains(label, v['span']) for label in labels[l]) for l, v in [('vi', left), ('en', right)])
 
     def observe(left, right, group, method, anchor=None):
-        if any(_normal(v['text']) in _STOP or len(_fold(v['text'])) < 3 for v in [left, right]):
+        min_len = 2 if method in ('title-before-name', 'title-after-name') else 3
+        if any(_normal(v['text']) in _STOP or len(_fold(v['text'])) < min_len for v in [left, right]):
             return
         key = (_normal(left['text']), _normal(right['text']))
         record = observations.setdefault(key, {'vi': left['text'], 'en': right['text'], 'evidence': []})
@@ -132,6 +133,13 @@ def build_glossary(artifact, structures=None):
             return None
         return prior[-1]
 
+    def title_after(locale, name, group):
+        text = artifact['editions'][locale]['text']
+        after = [w for w in words[locale] if w['span'][0] >= name['span'][1]]
+        if not after or _slice(text, name['span'][1], after[0]['span'][0]) != ' ' or not _inside(group, locale, after[0]):
+            return None
+        return after[0]
+
     for group in artifact.get('groups', []):
         if group.get('aliasOrigin') or group.get('glossaryOrigin') or group.get('kind') == 'lexical':
             continue
@@ -149,11 +157,15 @@ def build_glossary(artifact, structures=None):
                     for outer, inner in [(a, left), (b, right)]) for a, b in matched_names):
                 continue
             observe(left, right, group, 'same-fold-name')
-            # A word right before the same name in both editions is only a *title candidate*: kept with its anchor
-            # for review, never accepted or applied, because adjacency does not show the words translate each other.
+            # A word right before (or a lowercase Vietnamese title right after) the same name is only a *title candidate*:
+            # kept with its anchor for review, never accepted or applied, because adjacency does not prove translation.
             before = [title_before(l, name, group) for l, name in [('vi', left), ('en', right)]]
             if all(before) and before[0]['text'][:1].islower() and before[1]['text'][:1].isupper():
                 observe(before[0], before[1], group, 'title-before-name', anchor=left['text'])
+            else:
+                va, eb = title_after('vi', left, group), title_before('en', right, group)
+                if va and eb and va['text'][:1].islower() and eb['text'][:1].isupper():
+                    observe(va, eb, group, 'title-after-name', anchor=left['text'])
         expanded = {}
         for link in group.get('links', []):
             if link.get('glossary') or link.get('score', 0) < .2:
@@ -192,7 +204,7 @@ def build_glossary(artifact, structures=None):
             seen_contexts.add(evidence['context'])
             seen_vi.add(tuple(evidence['vi'])); seen_en.add(tuple(evidence['en']))
         reasons = []
-        is_title = any(e['method'] == 'title-before-name' for e in record['evidence'])
+        is_title = any(e['method'] in ('title-before-name', 'title-after-name') for e in record['evidence'])
         is_name = any(e['method'] == 'same-fold-name' for e in record['evidence'])
         # Same-fold names may add confirmed note captions as extra contexts, but never stand on captions alone.
         captions = {e['context'] for e in record['evidence'] if is_name and e['caption'] and e['labelled']

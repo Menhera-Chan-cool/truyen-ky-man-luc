@@ -276,6 +276,24 @@ class BookGlossaryTests(unittest.TestCase):
         self.assertEqual(accepted, {('Lâm Sơn', 'Lam Son'), ('Hồ Quý', 'Ho Quy')})
         self.assertNotIn(('Lâm Sơn', 'Ho Quy'), accepted)
 
+    def test_a_title_after_a_vietnamese_name_is_kept_as_a_candidate_and_never_applied(self):
+        a = fixture([('Lý Nam đế đi.', 'Emperor Ly Nam went.'), ('Gặp Lý Nam đế.', 'Meet Emperor Ly Nam.')])
+        g = build_glossary(a)
+        title = next(e for e in g['candidates'] if e['vi'] == 'đế' and e['en'] == 'Emperor')
+        self.assertIn('requires-semantic-validation', title['reasons'])
+        self.assertEqual({e['anchor'] for e in title['evidence']}, {'Lý Nam'})
+        self.assertFalse(any(e['vi'] == 'đế' for e in g['accepted']))
+        self.assertEqual(apply_glossary(a, g)['linksAdded'], 2)
+
+    def test_pinyin_homophone_across_chapters_abstains_instead_of_merging(self):
+        c1 = fixture([('Bến Giang Nam.', 'Jiangnan ferry.')]); c1['chapterId'] = 'ch1'
+        c2 = fixture([('Nàng họ Khương.', 'Lady Jiang.')]); c2['chapterId'] = 'ch2'
+        link(c1, 0, 'Giang', 'Jiang')
+        link(c2, 0, 'Khương', 'Jiang')
+        # Add standalone name/word evidence in two contexts per chapter via groups so both compete for 'Jiang'
+        g1 = build_glossary(c1); g2 = build_glossary(c2)
+        self.assertEqual(merge_book_names([g1, g2]), {})
+
 
 if __name__ == '__main__':
     unittest.main()

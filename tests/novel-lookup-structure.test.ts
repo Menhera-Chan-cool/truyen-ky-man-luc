@@ -179,3 +179,57 @@ it('pairs a note no pair holds with the note of the same number that no pair hol
  // the numbers do not agree (English 2 goes with Vietnamese 3): nothing is invented for the left-over note
  const shifted=make([[0,0],[2,1]]);expect(shifted.look(1).join('')).not.toContain('meaning two');
 });
+it('resolves Ch 5 Jiang / Khuong / Te Khuong via split note headwords and Sino-Vietnamese gaps without hitting Giang Nam',()=>{
+ const vi=['Nền nếp trâm anh như Tống Tử, Tề Khương(7), chúng em đâu dám. Đường về Giang Nam xa xôi.','Chú thích:','(7) Tống Tử, Tề Khương: lấy ý từ Kinh thi. Họ Khương và họ Tử là hai họ dòng dõi.'];
+ const en=['The place must go to a Zi of Song or a Jiang of Qi (7), we would never presume. Far in Jiangnan.','Notes','(7) A Zi of Song or a Jiang of Qi: Drawn from the Book of Odes. The Jiang of Qi and the Zi of Song were two noble clans.'];
+ const a=fixture(vi,en);
+ const vNotes=alignmentStructure(a,'vi').notes,eNotes=alignmentStructure(a,'en').notes;
+ a.algorithm='labse-poetry-mbert-3';
+ a.notePairs=[{vi:vNotes[0],en:eNotes[0],score:.68,margin:.09}];
+ const vStory=a.editions.vi.text,eStory=a.editions.en.text;
+ const vNoteBodyStart=vStory.indexOf('Họ Khương'),vNoteEnd=vNotes[0].end;
+ const eNoteBodyStart=eStory.indexOf('The Jiang of Qi'),eNoteEnd=eNotes[0].end;
+ a.groups=[
+  {id:'story',section:'story',score:.8,margin:.5,vi:{start:0,end:vi[0].length},en:{start:0,end:en[0].length},
+   links:[{vi:[vStory.indexOf('Tống'),vStory.indexOf('Tống')+4],en:[eStory.indexOf('Song'),eStory.indexOf('Song')+4],score:.98},{vi:[vStory.indexOf('Khương')+2,vStory.indexOf('Khương')+6],en:[eStory.indexOf('Qi'),eStory.indexOf('Qi')+2],score:1}]},
+  {id:'notebody',section:'notes',score:.62,margin:.22,vi:{start:vNoteBodyStart,end:vNoteEnd},en:{start:eNoteBodyStart,end:eNoteEnd},
+   links:[{vi:[vStory.indexOf('Họ Khương')+5,vStory.indexOf('Họ Khương')+9],en:[eNoteBodyStart+13,eNoteBodyStart+15],score:1},{vi:[vStory.indexOf('họ Tử')+3,vStory.indexOf('họ Tử')+5],en:[eNoteBodyStart+27,eNoteBodyStart+29],score:1}]},
+ ];
+ expect(viMatchesPinyin(['khương'],'Jiang')).toBe(true);
+ expect(viMatchesPinyin(['tề','khương'],'Qi Jiang')).toBe(true);
+ expect(viMatchesPinyin(['dị','an'],"Yi'an")).toBe(true);
+ expect(viMatchesPinyin(['hy','chi'],'Xizhi')).toBe(true);
+ // In story: Tề Khương & Tống Tử resolve via note (7) rather than partial wrong word links (Qi/Song)
+ expect(terms(a,query(a,'vi','Tề Khương'))).toEqual(['Jiang of Qi']);
+ expect(terms(a,query(a,'vi','Tống Tử'))).toEqual(['Zi of Song']);
+ // Homophone guard in story: unlinked single "Jiang" must NOT mis-highlight "Giang" in "Giang Nam"
+ const jiangAt=eStory.indexOf('Jiang');
+ const jiangStory=lookupArtifact(a,{chapterId:a.chapterId,locale:'en',revision:2,start:jiangAt,end:jiangAt+5,text:'Jiang'});
+ expect(terms(a,jiangStory)).toEqual([]);
+ // In note body: "Họ Khương ... The Jiang of Qi" fixes wrong "ương <-> Qi" to "Jiang", and "en Jiang" highlights "Khương", while "en Qi" does not steal "Khương".
+ const khuongNoteAt=vStory.indexOf('Khương',vNoteBodyStart);
+ const khuongNote=lookupArtifact(a,{chapterId:a.chapterId,locale:'vi',revision:1,start:khuongNoteAt,end:khuongNoteAt+6,text:'Khương'});
+ expect(terms(a,khuongNote)).toEqual(['Jiang']);
+ const jiangNoteAt=eStory.indexOf('Jiang',eNoteBodyStart);
+ const jiangNote=lookupArtifact(a,{chapterId:a.chapterId,locale:'en',revision:2,start:jiangNoteAt,end:jiangNoteAt+5,text:'Jiang'});
+ expect(terms(a,jiangNote)).toEqual(['Khương']);
+ const qiNoteAt=eStory.indexOf('Qi',eNoteBodyStart);
+ const qiNote=lookupArtifact(a,{chapterId:a.chapterId,locale:'en',revision:2,start:qiNoteAt,end:qiNoteAt+2,text:'Qi'});
+ expect(terms(a,qiNote)).toEqual([]);
+ // Swapped-order list note headword: "Dương Thành, Hạ Sái" against "Xiacai and Yangcheng" pairs each item to its actual counterpart, never swapped!
+ const swap=fixture(['Dương Thành, Hạ Sái(28) đều là đất cũ.','Chú thích:','(28) Dương Thành, Hạ Sái: hai ấp nước Sở.'],['Xiacai and Yangcheng (28) were old lands.','Notes','(28) Xiacai and Yangcheng: two towns in Chu.']);
+ swap.notePairs=[{vi:alignmentStructure(swap,'vi').notes[0],en:alignmentStructure(swap,'en').notes[0],score:.9,margin:.2}];
+ swap.groups=[{id:'0',section:'story',score:.9,margin:.2,vi:{start:0,end:swap.editions.vi.breaks![0]},en:{start:0,end:swap.editions.en.breaks![0]},links:[]}];
+ expect(terms(swap,query(swap,'vi','Dương Thành'))).toEqual(['Yangcheng']);
+ expect(terms(swap,query(swap,'vi','Hạ Sái'))).toEqual(['Xiacai']);
+});
+it('keeps Lord/Master titles when included in selection without adding them to standalone names',()=>{
+ const a=fixture(['Ấy là ông Tô Hiến Thành và Vương tiên sinh.'],['Those are Lord To Hien Thanh and Master Vuong.']);
+ const v=a.editions.vi.text,e=a.editions.en.text;
+ a.groups=[{id:'0',section:'story',score:.95,margin:.1,vi:{start:0,end:v.length},en:{start:0,end:e.length},
+  links:[{vi:[v.indexOf('Tô'),v.indexOf('Thành')+5],en:[e.indexOf('To'),e.indexOf('Thanh')+5],score:.95},{vi:[v.indexOf('Vương'),v.indexOf('Vương')+5],en:[e.indexOf('Vuong'),e.indexOf('Vuong')+5],score:.95}]}];
+ expect(terms(a,query(a,'en','Lord To Hien Thanh'))).toEqual(['ông Tô Hiến Thành']);
+ expect(terms(a,query(a,'en','To Hien Thanh'))).toEqual(['Tô Hiến Thành']);
+ expect(terms(a,query(a,'en','Master Vuong'))).toEqual(['Vương tiên sinh']);
+ expect(terms(a,query(a,'en','Vuong'))).toEqual(['Vương']);
+});
