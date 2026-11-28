@@ -240,26 +240,45 @@ def add_clause_pairs(contexts,encode,editions=None):
     for _ in range(6):
         prepared=[];texts=set()
         for task in tasks:
-            units=task['units'];atoms={l:_atoms(units[l],*task[l]) for l in SIDES}
-            if len(atoms['vi'])==len(atoms['en'])==1 or (not task['root'] and 1 in map(len,atoms.values())):continue
+            units=task['units'];split=task.get('split')
+            atoms={l:[[k,k+1] for k in range(*task[l])] if split==l else _atoms(units[l],*task[l]) for l in SIDES}
+            if len(atoms['vi'])==len(atoms['en'])==1 or (not task['root'] and not split and 1 in map(len,atoms.values())):continue
+            mixed=len(atoms['vi'])!=len(atoms['en']) and len({len({u['sentence'] for u in units[l][slice(*task[l])]}) for l in SIDES})>1 and any(b-a>1 for l in SIDES for a,b in atoms[l])
+            w_cap=CLAUSE_WINDOW+1 if split or task.get('wide') else CLAUSE_WINDOW
             # A non-root task is already a pair: its own full window is no candidate, so finer pairs can surface.
-            text={l:{n:[' '.join(u['text'] for u in units[l][atoms[l][i][0]:atoms[l][i+n-1][1]]) for i in range(len(atoms[l])-n+1)] if task['root'] or n<len(atoms[l]) else None for n in range(1,min(CLAUSE_WINDOW,len(atoms[l]))+1)} for l in SIDES}
+            text={l:{n:[' '.join(u['text'] for u in units[l][atoms[l][i][0]:atoms[l][i+n-1][1]]) for i in range(len(atoms[l])-n+1)] if task['root'] or split or n<len(atoms[l]) else None for n in range(1,min(w_cap,len(atoms[l]))+1)} for l in SIDES}
             texts.update(t for side in text.values() for values in side.values() for t in values or [])
             if task['root']:texts.update(u['text'] for l in SIDES for u in units[l])
-            prepared.append((task,atoms,text))
+            prepared.append((task,atoms,text,w_cap,mixed))
         if not prepared or not texts:break
         ordered=sorted(texts);vectors=_normalized(encode(ordered))
         if len(vectors)!=len(ordered):raise ValueError('Clause vector count mismatch')
         memo=dict(zip(ordered,vectors));tasks=[]
-        for task,atoms,text in prepared:
+        for task,atoms,text,w_cap,mixed in prepared:
             g,units=task['g'],task['units']
             windows=[{n:np.stack([memo[t] for t in values]) if values else np.zeros((1,vectors.shape[1]),dtype=np.float32) for n,values in text[l].items()} for l in SIDES]
             limits=[max(windows[0]),max(windows[1])]
             scores={(a,b):windows[0][a]@windows[1][b].T for a in windows[0] for b in windows[1]}
-            pairs=align_sequences(windows[0][1],windows[1][1],minimum=.5,windows=windows,limit=CLAUSE_WINDOW)
+            pairs=align_sequences(windows[0][1],windows[1][1],minimum=.5,windows=windows,limit=w_cap)
             evidence={'atom':{'vi':windows[0][1],'en':windows[1][1]},'unit':{l:np.stack([memo[u['text']] for u in units[l]]) for l in SIDES}} if task['root'] else None
-            for f in _decide(task,atoms,scores,limits,pairs,evidence):
+            decided=_decide(task,atoms,scores,limits,pairs,evidence)
+            if task.get('wide'):
+                locked=set(task['locked'])
+                decided=[f for f in decided if f['window'] not in locked and any(i0<=f['window'][0] and f['window'][0]+f['window'][1]<=i1 and j0<=f['window'][2] and f['window'][2]+f['window'][3]<=j1 for i0,i1,j0,j1 in task['wide'])]
+            for f in decided:
                 if _admit(g,units,f['ranges'],f['score'],f['margin'],f.get('residual',False)):tasks.append({'g':g,'units':units,**f['ranges'],'root':False})
+            anchors=sorted(decided,key=lambda f:f['window'][0])
+            gaps=list(zip([(0,0)]+[(f['window'][0]+f['window'][1],f['window'][2]+f['window'][3]) for f in anchors],[(f['window'][0],f['window'][2]) for f in anchors]+[(len(atoms['vi']),len(atoms['en']))]))
+            if not task.get('split') and not task.get('wide') and mixed:
+                split_gap=task['root'] and any((i1-i0==1 and j1-j0>=4 and atoms['vi'][i0][1]-atoms['vi'][i0][0]>=4) or (j1-j0==1 and i1-i0>=4 and atoms['en'][j0][1]-atoms['en'][j0][0]>=4) for (i0,j0),(i1,j1) in gaps)
+                wide_gaps=[] if split_gap else [(i0,i1,j0,j1) for (i0,j0),(i1,j1) in gaps if (i1-i0>=4 and 1<=j1-j0<=3 and all(a[1]-a[0]==1 for a in atoms['vi'][i0:i1])) or (j1-j0>=4 and 1<=i1-i0<=3 and all(a[1]-a[0]==1 for a in atoms['en'][j0:j1]))]
+                if wide_gaps:
+                    tasks.append({**task,'wide':wide_gaps,'locked':[f['window'] for f in decided]})
+            if task['root']:
+                for (i0,j0),(i1,j1) in gaps:
+                    for s,s_len,o_len,s_atoms in (('vi',i1-i0,j1-j0,atoms['vi'][i0:i1]),('en',j1-j0,i1-i0,atoms['en'][j0:j1])):
+                        if s_len==1 and o_len>=4 and s_atoms[0][1]-s_atoms[0][0]>=4:
+                            tasks.append({'g':g,'units':units,'vi':(atoms['vi'][i0][0],atoms['vi'][i1-1][1]),'en':(atoms['en'][j0][0],atoms['en'][j1-1][1]),'root':False,'split':s})
 
 
 # Measured on held-out phrase cases: every exact-window pair at score >= .65 was right; below that half were wrong, so the floor is .65.
@@ -408,7 +427,7 @@ def repair_boundaries(item,contexts,encode):
     return contexts
 
 
-def _gap_units(editions,units,l,a,b,limit,section='story'):
+def _gap_units(editions,units,l,a,b,limit,section='story',allow_breaks=False):
     """The skipped units lying in one gap between two groups: real units when known, else cut from the gap text."""
     from context_alignment import mask_references,slice16,u16
     if b<=a:return None
@@ -420,7 +439,7 @@ def _gap_units(editions,units,l,a,b,limit,section='story'):
             lead=len(m.group())-len(m.group().lstrip());seg=m.group().strip();start=a+u16(gap[:m.start()])+u16(m.group()[:lead])
             if seg:found.append({'text':seg,'start':start,'end':start+u16(seg),'starts':list(range(start,start+u16(seg))),'ends':list(range(start+1,start+u16(seg)+1))})
     found=[u for u in found if any(c.isalnum() for c in mask_references(u['text']))]
-    if not found or len(found)>limit or any(a<br<b for br in editions[l].get('breaks',[])):return None
+    if not found or len(found)>limit or (not allow_breaks and any(a<br<b for br in editions[l].get('breaks',[]))):return None
     return found
 
 
@@ -537,3 +556,76 @@ def place_orphans(item,contexts,encode,units=None,section='story'):
         score=float(memo[vt]@memo[et])
         if score>=PLACE_FLOOR:result.append({'section':section,'score':score,'margin':min(g1['margin'],g2['margin']),'primary':{'vi':True,'en':True},'viInput':join_units(vf),'enInput':join_units(ef)})
     return result
+
+
+def rescue_paragraph_orphans(item,contexts,encode,units=None,section='story'):
+    """Rescue multi-clause orphan runs that place_orphans skipped because of line breaks or merged two-paragraph groups."""
+    from context_alignment import join_units,mask_references,overlap,_normalized
+    editions=item['editions'];structures=item.get('structures',{})
+    def clean(text):return ' '.join(mask_references(text).split())
+    def span_of(us):return {'start':us[0]['start'],'end':us[-1]['end']}
+    def ok_ratio(a,b):return .25<=len(a)/max(1,len(b))<=4.
+    scoped=[g for g in contexts if g['section']==section]
+    if len(scoped)<2:return contexts
+    protected={l:list(structures.get(l,{}).get('poems',[]))+[p[l] for p in item.get('poemPairs',[])] for l in SIDES}
+    claimed={l:[{'start':g[l+'Input']['parts'][0]['start'],'end':g[l+'Input']['parts'][-1]['end']} for g in scoped] for l in SIDES}
+    order={l:sorted(scoped,key=lambda g:g[l+'Input']['parts'][0]['start']) for l in SIDES}
+    rank={l:{id(g):i for i,g in enumerate(order[l])} for l in SIDES}
+    def clean_gap(l,a,b):
+        found=_gap_units(editions,units,l,a,b,24,section,allow_breaks=True)
+        if not found:return None
+        s=span_of(found)
+        if any(overlap(s,p) for p in protected[l]+claimed[l]):return None
+        return found if len(found)>=2 else None
+    texts=set();joints=[];splits=[]
+    for g1,g2 in zip(order['vi'],order['vi'][1:]):
+        if rank['en'][id(g2)]==rank['en'][id(g1)]+1:
+            vf=clean_gap('vi',g1['viInput']['parts'][-1]['end'],g2['viInput']['parts'][0]['start'])
+            ef=clean_gap('en',g1['enInput']['parts'][-1]['end'],g2['enInput']['parts'][0]['start'])
+            if vf and ef:
+                vt,et=' '.join(clean(u['text']) for u in vf),' '.join(clean(u['text']) for u in ef)
+                if ok_ratio(vt,et):joints.append((g1,g2,vf,ef,vt,et));texts.update([vt,et])
+    joint_keys={(id(vf[0]),vf[0]['start']) for _,_,vf,_,_,_ in joints}|{(id(ef[0]),ef[0]['start']) for _,_,_,ef,_,_ in joints}
+    for l in SIDES:
+        other='en' if l=='vi' else 'vi'
+        for g1,g2 in zip(order[l],order[l][1:]):
+            gap=clean_gap(l,g1[l+'Input']['parts'][-1]['end'],g2[l+'Input']['parts'][0]['start'])
+            if not gap or any((id(gap[0]),gap[0]['start'])==k for k in joint_keys):continue
+            gt=' '.join(clean(u['text']) for u in gap);texts.add(gt)
+            for owner,after in ((g1,True),(g2,False)):
+                if 'tracks' in owner:continue
+                mine=_group_units(owner[l+'Input']);theirs=_group_units(owner[other+'Input'])
+                if not mine or not theirs or len(theirs)<2:continue
+                mt=' '.join(clean(u['text']) for u in mine);texts.add(mt)
+                texts.update(' '.join(clean(u['text']) for u in theirs[:k]) for k in range(1,len(theirs)))
+                texts.update(' '.join(clean(u['text']) for u in theirs[k:]) for k in range(1,len(theirs)))
+                splits.append((l,other,owner,after,gap,gt,mt,theirs))
+    if not joints and not splits:return contexts
+    ordered=sorted(texts);vectors=_normalized(encode(ordered))
+    if len(vectors)!=len(ordered):raise ValueError('Rescue vector count mismatch')
+    memo=dict(zip(ordered,vectors))
+    added=[];replace={};used=set()
+    for g1,g2,vf,ef,vt,et in joints:
+        score=float(memo[vt]@memo[et])
+        if score>=.5:added.append({'section':section,'score':score,'margin':min(g1['margin'],g2['margin']),'primary':{'vi':True,'en':True},'viInput':join_units(vf),'enInput':join_units(ef)})
+    best_splits=[]
+    for l,other,owner,after,gap,gt,mt,theirs in splits:
+        best=None
+        for k in range(1,len(theirs)):
+            kept,moved=(theirs[:k],theirs[k:]) if after else (theirs[k:],theirs[:k])
+            kt=' '.join(clean(u['text']) for u in kept);vt=' '.join(clean(u['text']) for u in moved)
+            if not ok_ratio(kt,mt) or not ok_ratio(vt,gt):continue
+            hs=float(memo[mt]@memo[kt]);ts=float(memo[gt]@memo[vt]);alt=float(memo[mt]@memo[vt])
+            if hs<max(.5,owner['score']-.03) or ts<.55 or hs+ts<owner['score']+.35 or hs<=alt+.05:continue
+            bonus=.02 if _TERMINAL.search(theirs[k-1]['text'].strip()) else 0.
+            cand=(hs+ts+bonus,hs,ts,k,kept,moved)
+            if best is None or cand[0]>best[0]:best=cand
+        if best:best_splits.append((best[0],owner,l,other,after,gap,best[1],best[2],best[4],best[5]))
+    for _,owner,l,other,after,gap,hs,ts,kept,moved in sorted(best_splits,key=lambda s:-s[0]):
+        gk=(l,gap[0]['start'])
+        if id(owner) in used or gk in used:continue
+        used.add(id(owner));used.add(gk)
+        replace[id(owner)]={**owner,other+'Input':join_units(kept),'score':hs}
+        new_g={'section':section,'score':ts,'margin':owner['margin'],'primary':{'vi':True,'en':True},l+'Input':join_units(gap),other+'Input':join_units(moved)}
+        added.append(new_g)
+    return [replace.get(id(g),g) for g in contexts]+added

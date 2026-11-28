@@ -67,6 +67,10 @@ def _pairs(left,right,minimum,shared,ordered=False):
         if not any(fresh.values()):continue
         if not shared and not all(fresh.values()):continue
         if ordered and not _in_sequence(path,p):continue
+        if ordered and not all(fresh.values()):
+            s_side='en' if fresh['vi'] else 'vi';f_side='vi' if fresh['vi'] else 'en'
+            owners=[q for q in path if set(q[s_side])&set(p[s_side])]
+            if any(sum(1 for q in path if (p[f_side][-1]<q[f_side][0] and q[f_side][-1]<h[f_side][0]) or (h[f_side][-1]<q[f_side][0] and q[f_side][-1]<p[f_side][0]))>=2 for h in owners):continue
         vi_best,vi_margin=_best_window(right[p['en']].sum(0),left)
         en_best,en_margin=_best_window(left[p['vi']].sum(0),right)
         needed=[(en_best==p['en'],en_margin)] if fresh['vi'] else []
@@ -161,12 +165,13 @@ def align_contexts(item,encode):
             note_pairs.append({**bounds,'score':round(pair['score'],5),'margin':round(pair['margin'],5)})
             selected={l:[u for u in units[l] if u['section']=='notes' and str(u['noteId']) in {str(n['id']) for n in chosen[l]}] for l in ['vi','en']}
             fine(selected['vi'],selected['en'],'notes')
-    from prose_alignment import repair_prose_groups,repair_boundaries,adopt_orphans,place_orphans,add_clause_pairs
+    from prose_alignment import repair_prose_groups,repair_boundaries,adopt_orphans,place_orphans,rescue_paragraph_orphans,add_clause_pairs
     groups=repair_prose_groups(item,groups,units,encode)
     groups=repair_boundaries(item,groups,encode)
     for section in ['story','critique']:
         groups=adopt_orphans(item,groups,encode,units,section)
         groups=place_orphans(item,groups,encode,units,section)
+        groups=rescue_paragraph_orphans(item,groups,encode,units,section)
     add_clause_pairs(groups,encode,item['editions'])
     return groups,note_pairs
 

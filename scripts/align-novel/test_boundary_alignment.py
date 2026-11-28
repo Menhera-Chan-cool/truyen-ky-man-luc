@@ -135,3 +135,26 @@ class OrphanPlacementTests(unittest.TestCase):
         result=self.place(item,groups,vectors)
         self.assertEqual(len(result),3);self.assertGreaterEqual(result[-1]['score'],.99)
         self.assertEqual(self.place(item,groups,{**vectors,'oe.':vec(0,0,0,1)}).__len__(),2)
+
+    def test_splits_a_merged_neighbour_group_to_pair_a_trailing_paragraph_orphan_and_rescues_track_bounded_gaps(self):
+        from prose_alignment import rescue_paragraph_orphans
+        # Case A: group 0 absorbed two VI paragraphs ('p1.','t1,','t2.') while EN split ('P1.' / break / 'T1,','T2.')
+        vi=['p1.','t1,','t2.','next.'];en=['P1.','T1,','T2.','Next.']
+        item,groups=self.build(vi,en,[([0,1,2],[0]),([3],[3])],breaks={'en':[len('P1. ')]})
+        # Also test joint orphan next to a tracks poem: reuse Case B by adding a track right after Next.
+        vecs={
+            'p1. t1, t2.':vec(.72,.28),'P1.':vec(1),'p1.':vec(1),
+            't1, t2.':vec(0,1),'T1, T2.':vec(0,1),
+            'next.':vec(0,0,1),'Next.':vec(0,0,1),
+        }
+        res=rescue_paragraph_orphans(item,groups,lambda ts:np.stack([vecs.get(t,vec()) for t in ts]))
+        self.assertEqual(len(res),3)
+        self.assertEqual([g['viInput']['text'].strip() for g in res],['p1.','next.','t1,\nt2.'])
+        # Joint gap next to a tracks boundary across line breaks
+        vi2=['a.','o1,','o2,','o3,','poem.'];en2=['A.','O1,','O2,','O3,','Poem.']
+        item2,groups2=self.build(vi2,en2,[([0],[0]),([4],[4])],breaks={'en':[len('A. O1, ')]})
+        groups2[1]['tracks']={'vi':{'id':'p0'},'en':{'id':'p0'}}
+        vecs2={'a.':vec(1),'A.':vec(1),'o1, o2, o3,':vec(0,1),'O1, O2, O3,':vec(0,1),'poem.':vec(0,0,1),'Poem.':vec(0,0,1)}
+        res2=rescue_paragraph_orphans(item2,groups2,lambda ts:np.stack([vecs2.get(t,vec()) for t in ts]))
+        self.assertEqual(len(res2),3)
+        self.assertEqual(res2[-1]['enInput']['text'].strip(),'O1,\nO2,\nO3,')

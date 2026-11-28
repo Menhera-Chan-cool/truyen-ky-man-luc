@@ -69,3 +69,19 @@ class ProseParentTests(unittest.TestCase):
         dialogue=next(g for g in result if 'first,' in g['viInput']['text'])
         self.assertIn('en first.',dialogue['enInput']['text']);self.assertIn('en second.',dialogue['enInput']['text'])
         self.assertNotIn('saying:',dialogue['enInput']['text'])
+
+    def test_shared_retrieval_does_not_jump_across_multiple_ordered_pairs_to_steal_claimed_unit(self):
+        from context_alignment import _pairs
+        # vi[0] matches en[5] well too, but vi[1..3] <-> en[2..4] sit strictly between vi[0] and vi[4] <-> en[5]
+        vecs={
+            'v0':np.array([1.,0,0,0,0,0]),'e5':np.array([1.,0,0,0,0,0]),
+            'v4':np.array([.95,.31,0,0,0,0]),
+            'v1':np.array([0,0,1.,0,0,0]),'e2':np.array([0,0,1.,0,0,0]),
+            'v2':np.array([0,0,0,1.,0,0]),'e3':np.array([0,0,0,1.,0,0]),
+            'v3':np.array([0,0,0,0,1.,0]),'e4':np.array([0,0,0,0,1.,0]),
+            'e0':np.array([0,0,0,0,0,1.]),'e1':np.array([0,0,0,0,0,.5]),
+        }
+        left=np.stack([vecs[f'v{i}'] for i in range(5)])
+        right=np.stack([vecs[f'e{i}'] for i in range(6)])
+        pairs=_pairs(left,right,.35,True,ordered=True)
+        self.assertFalse(any(p['vi']==[0] and p['en']==[5] for p in pairs))

@@ -166,3 +166,74 @@ class EdgeResidualTests(unittest.TestCase):
         kept=self.pairs({**base,'Y.':vector(1)})
         self.assertEqual([bool(p.get('residual')) for p in kept],[False,True])
         self.assertEqual(len(self.pairs({**base,'b.':vector(.3,0,0,.954),'Y.':vector(1)})),1)
+
+    def test_decomposes_a_single_multi_clause_sentence_in_an_unmatched_gap_against_many_sentences(self):
+        from prose_alignment import add_clause_pairs
+        vi=['Mo đầu.','v1,','v2,','v3,','v4,','v5.','Kết.']
+        en=['Open.','S1.','S2.','S3.','S4.','S5.','End.']
+        def make(texts):
+            at=0;res=[]
+            for t in texts:res.append(unit(t,at));at+=len(t)+1
+            return join_units(res)
+        g={'section':'story','viInput':make(vi),'enInput':make(en)}
+        basis={'Mo đầu.':0,'Open.':0,'Kết.':1,'End.':1,'v1,':2,'S1.':2,'v2,':3,'S2.':3,'v3,':4,'S3.':4,'v4,':5,'S4.':5,'v5.':6,'S5.':6}
+        def enc(texts):
+            out=[]
+            for t in texts:
+                v=np.zeros(8,dtype=float)
+                if t in basis:v[basis[t]]=1.
+                out.append(v)
+            return np.stack(out)
+        add_clause_pairs([g],enc,None)
+        pairs={(tuple(u['start'] for u in p['vi']),tuple(u['start'] for u in p['en'])) for p in g['clausePairs']}
+        # v1, .. v5. were paired against S1. .. S5. even though root had them as 1 VI atom vs 5 EN atoms
+        self.assertGreaterEqual(len(pairs),7)
+
+    def test_pairs_a_four_clause_comma_run_inside_a_nested_sentence_pair(self):
+        from prose_alignment import add_clause_pairs
+        vi=['a1,','a2,','c1,','c2,','c3,','c4,','d1,','d2!']
+        en=['S1.','C1. C2. C3.','D1,','D2!']
+        # Force S1 and C.. and D.. as 3 EN sentences inside an outer 1x3 VI/EN block
+        en=['S1.','C1,','C2,','C3.','D1,','D2!']
+        def make(texts):
+            at=0;res=[]
+            for t in texts:res.append(unit(t,at));at+=len(t)+1
+            return join_units(res)
+        g={'section':'story','viInput':make(vi),'enInput':make(en)}
+        def enc(texts):
+            out=[]
+            for t in texts:
+                v=np.zeros(5,dtype=float)
+                if t in ('a1, a2, c1, c2, c3, c4, d1, d2!','S1. C1, C2, C3. D1, D2!'):v[0]=1.
+                elif t in ('a1, a2,','S1.'):v[1]=1.
+                elif t in ('c1, c2, c3, c4,','C1, C2, C3.'):v[2]=1.
+                elif t in ('d1, d2!','D1, D2!'):v[3]=1.
+                out.append(v)
+            return np.stack(out)
+        add_clause_pairs([g],enc,None)
+        self.assertTrue(any(len(p['vi'])==4 and len(p['en'])==3 for p in g['clausePairs']))
+
+    def test_split_gap_never_lumps_a_fused_sentence_across_a_subset_of_target_sentences(self):
+        from prose_alignment import add_clause_pairs
+        vi=['a0.','c0,','c1,','c2,','c3,','c4,','c5,','c6.']
+        en=['A0.','S0.','S1.','S2.','S3.','S4.','Y5.']
+        def make(texts):
+            at=0;res=[]
+            for t in texts:res.append(unit(t,at));at+=len(t)+1
+            return join_units(res)
+        g={'section':'story','viInput':make(vi),'enInput':make(en)}
+        def enc(texts):
+            out=[]
+            for t in texts:
+                v=np.zeros(8,dtype=float)
+                if t in ('a0.','A0.'):v[0]=1.
+                elif t in ('c1, c2, c3, c4, c5,','S1. S2. S3. S4.'):v[1]=1.
+                elif t in ('c0,','S0.'):v[2]=1.
+                elif t in ('c6.','Y5.'):v[3]=1.
+                elif t=='c0, c1, c2, c3, c4, c5, c6.':v[4]=.7;v[1]=.6
+                elif t=='S1. S2. S3. S4.':v[4]=.7;v[1]=.6
+                out.append(v)
+            return np.stack(out)
+        add_clause_pairs([g],enc,None)
+        self.assertFalse(any(len(p['vi'])==7 and len(p['en'])==4 for p in g['clausePairs']))
+        self.assertTrue(any(len(p['vi'])==1 and len(p['en'])==1 and p['vi'][0]['start']==sum(len(x)+1 for x in vi[:-1]) for p in g['clausePairs']))

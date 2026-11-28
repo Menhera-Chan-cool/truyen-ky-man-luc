@@ -22,7 +22,9 @@ for n in chapters:
     removed=(ok-nk)&set(pk);added=(nk-ok)-set(pk)
     gone_before=(ok-nk)-set(pk)            # the published chapter already lacks them (a later step)
     ng={key(g):g for g in N['groups'] if prose(g)}
-    ids=[int(g['id']) for g in P['groups'] if str(g['id']).isdigit()];nxt=max(ids)+1 if ids else 0
+    existing={str(g['id']) for g in P['groups']}
+    ids=[int(s[1:] if s.startswith('c') and s[1:].isdigit() else s) for s in existing if s.isdigit() or (s.startswith('c') and s[1:].isdigit())]
+    nxt=max(ids)+1 if ids else 0
     replace={};used=set()
     for k in sorted(added,key=lambda k:k[1]):
         cand=[r for r in removed if r not in used and ov((k[1],k[2]),(r[1],r[2]))>0 and ov((k[3],k[4]),(r[3],r[4]))>0]
