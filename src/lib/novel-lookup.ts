@@ -242,10 +242,11 @@ function remainderTarget(g:AlignmentArtifact['groups'][number],unit:TextSpan,loc
   for(const parent of pairs.filter(p=>p[locale].length>1&&has(p[locale],unit)).sort((a,b)=>a[locale].length-b[locale].length)){
     const siblings=parent[locale].filter(s=>!has([s],unit));
     const nested=pairs.filter(q=>q!==parent&&q[locale].length&&q[locale].every(s=>has(parent[locale],s)&&!has([s],unit))&&q[targetLocale].every(s=>has(parent[targetLocale],s)));
-    const named=nested.flatMap(q=>q[locale]);
-    if(!nested.length||named.length!==siblings.length||!siblings.every(s=>named.some(n=>same(n,s))))continue;
+    const named=nested.flatMap(q=>q[locale]),uniqueNamed=new Set(named.map(n=>n.start+':'+n.end));
+    if(!nested.length||uniqueNamed.size!==siblings.length||!siblings.every(s=>named.some(n=>same(n,s))))continue;
     const left=parent[targetLocale].filter(t=>!nested.some(q=>q[targetLocale].some(x=>same(x,t))));
-    if(left.length&&left.length<parent[targetLocale].length)return left;
+    const ratio=left.reduce((n,t)=>n+t.end-t.start,0)/Math.max(1,unit.end-unit.start);
+    if(left.length&&left.length<parent[targetLocale].length&&ratio>=1/3&&ratio<=3)return left;
   }
   // No outer pair: when trusted pairs name every other clause of the group, the clauses left on each side (one run each, between the same neighbouring pairs) are each other's counterpart
   // ("Let me show it to you, and you will see plainly what fortune or misfortune awaits you." against "xin đưa tướng quân xem sẽ biết rõ dữ lành,", sheet 22 card 36).
@@ -350,16 +351,19 @@ function nameSelection(text:string){
 }
 // Smallest target stretch that can hold the unresolved source: the gap between the nearest trusted pairs on each side
 // (translation order inside a paragraph is monotone), plus whatever resolved sentences already ground. Whole group otherwise.
-function groundedContext(g:AlignmentArtifact['groups'][number],locale:Locale,targetLocale:Locale,unmatched:TextSpan[],grounded:TextSpan[]):TextSpan{
- const whole=g[targetLocale],bounds=(spans:TextSpan[])=>({start:spans[0].start,end:spans.at(-1)!.end});
+function groundedContext(g:AlignmentArtifact['groups'][number],locale:Locale,targetLocale:Locale,unmatched:TextSpan[],grounded:TextSpan[],targetText:string):TextSpan{
+ const whole=g[targetLocale],bounds=(spans:TextSpan[])=>({start:spans[0].start,end:spans.at(-1)!.end}),ok=(a:number,b:number)=>b>a&&/[\p{L}\p{N}]/u.test(targetText.slice(a,b));
  const pairs=(g.clausePairs??[]).filter(trusted).map(p=>({from:bounds(p[locale]),to:bounds(p[targetLocale])}));
  if(!pairs.length||!unmatched.length)return whole;
  let start=Infinity,end=-Infinity;
  for(const u of unmatched){
+  const ceiling=pairs.filter(p=>p.from.start<=u.start&&p.from.end>=u.end).sort((a,b)=>(a.from.end-a.from.start)-(b.from.end-b.from.start))[0]?.to??whole;
   const before=pairs.filter(p=>p.from.end<=u.start),after=pairs.filter(p=>p.from.start>=u.end);
-  const a=before.length?Math.max(...before.map(p=>p.to.end)):whole.start,b=after.length?Math.min(...after.map(p=>p.to.start)):whole.end;
-  if(b<=a)return whole;
-  start=Math.min(start,a);end=Math.max(end,b);
+  const a0=before.length?Math.max(...before.map(p=>p.to.end)):whole.start,b0=after.length?Math.min(...after.map(p=>p.to.start)):whole.end;
+  const a=Math.max(ceiling.start,a0),b=Math.min(ceiling.end,b0);
+  // If before/after already consumed the truncated end of ceiling leaving valid trailing/leading text beside it, keep [a0, b0].
+  const span=ok(a,b)?{start:a,end:b}:((a0>=ceiling.end||b0<=ceiling.start)&&ok(a0,b0)?{start:a0,end:b0}:ceiling);
+  start=Math.min(start,span.start);end=Math.max(end,span.end);
  }
  for(const s of grounded){start=Math.min(start,s.start);end=Math.max(end,s.end);}
  return {start:Math.max(start,whole.start),end:Math.min(end,whole.end)};
@@ -842,7 +846,7 @@ function lookupBase(artifact:AlignmentArtifact,request:LookupRequest,useLabels:b
     uncertain ||= g.score<.82||g.margin<.015;
     const bounds=sentences.spans.length&&highlights.length?{start:Math.min(...highlights.map(s=>s.start)),end:Math.max(...highlights.map(s=>s.end))}:g[targetLocale];
     // A clause with no counterpart lies between two trusted pairs whose counterparts touch: that gap holds no text, so the whole counterpart of the group is the context.
-    const grounded=sentences.unmatched?.length&&!looseWords?groundedContext(g,locale,targetLocale,sentences.unmatched,sentences.grounded??[]):g[targetLocale];
+    const grounded=sentences.unmatched?.length&&!looseWords?groundedContext(g,locale,targetLocale,sentences.unmatched,sentences.grounded??[],target.text):g[targetLocale];
     contexts.push(/[\p{L}\p{N}]/u.test(target.text.slice(grounded.start,grounded.end))?grounded:g[targetLocale]);
     full.push(sentences.spans.length>0&&!sentences.unmatched?.length&&!looseWords);
     passages.push({source:{...g[locale],text:source.text.slice(g[locale].start,g[locale].end)},target:{...bounds,text:target.text.slice(bounds.start,bounds.end),breaks:target.breaks?.filter(p=>p>bounds.start&&p<bounds.end)},highlights});

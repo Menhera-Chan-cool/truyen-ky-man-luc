@@ -555,3 +555,69 @@ it('gives the clauses of a group that no pair names their counterpart when one r
  const odd=build(['Lan còn nhỏ,','sau khi lấy chồng rồi cư xử khéo với họ hàng và sống hòa thuận được mọi người khen.'],['Lan was young,','Ten.'],[[[0],[0]]],[1,1]);
  expect(query(odd.a,'en',odd.e[1]).passages.flatMap(p=>p.highlights.map(h=>odd.a.editions.vi.text.slice(h.start,h.end)))).not.toContain(odd.a.editions.vi.text.slice(odd.v[1].start,odd.v[1].end));
 });
+it('bounds an unmatched clause by its narrowest enclosing trusted clause pair without losing trailing prose outside a truncated pair',()=>{
+ const vi='Chết tuy đáng ghét. Phương chi ngọn bút chóng cùn. Viết ký lầu trời, Trương Cát mới hăm bảy. Trượng phu sinh ở đời, phải lưu danh muôn thuở. Tội gì cúi đầu ở trong cõi đời vẩn đục!';
+ const en='Death is hateful. Moreover, the brush dulls quickly. Li He was scarcely twenty-seven. A man born into this world must leave an enduring name. Why stay bowed in this world?';
+ const vParts=['Chết tuy đáng ghét.','Phương chi ngọn bút chóng cùn.','Viết ký lầu trời,','Trương Cát mới hăm bảy.','Trượng phu sinh ở đời,','phải lưu danh muôn thuở.','Tội gì cúi đầu ở trong cõi đời vẩn đục!'].map(q=>span(vi,q));
+ const eParts=['Death is hateful.','Moreover, the brush dulls quickly.','Li He was scarcely twenty-seven.','A man born into this world must leave an enduring name.','Why stay bowed in this world?'].map(q=>span(en,q));
+ const a=plain(vi,en,{vi:[],en:[]},[]);
+ a.groups[0].parts={vi:vParts,en:eParts};
+ a.groups[0].clausePairs=[
+  {vi:[vParts[0]],en:[eParts[0]],score:.8,margin:.3},
+  {vi:vParts.slice(2),en:eParts.slice(2),score:.65,margin:.2},
+  {vi:[vParts[6]],en:[eParts[4]],score:.63,margin:.3},
+ ];
+ const r1=query(a,'en',eParts[2]);
+ expect(r1.status).toBe('context-only');
+ expect(r1.passages[0].target.text).not.toContain('Phương chi');
+ expect(r1.passages[0].target.text).not.toContain('Tội gì');
+ expect(r1.passages[0].target.text).toContain('Viết ký lầu trời');
+ // If the enclosing pair ends short of trailing text that siblings already reached, keep the trailing interval rather than pulling in the whole outer pair.
+ const v2='Đứa bé gào khóc. Sinh dỗ dành:',e2='The child burst into tears. Truong Sinh coaxed him:';
+ const vp2=['Đứa bé gào khóc.','Sinh dỗ dành:'].map(q=>span(v2,q)),ep2=['The child burst into tears.','Truong Sinh coaxed him:'].map(q=>span(e2,q));
+ const a2=plain(v2,e2,{vi:[],en:[]},[['bé','child']]);a2.groups[0].parts={vi:vp2,en:ep2};
+ a2.groups[0].clausePairs=[{vi:vp2,en:[ep2[0]],score:.85,margin:.4},{vi:[vp2[0]],en:[ep2[0]],score:.83,margin:.4}];
+ const r2=query(a2,'vi',vp2[1]);
+ expect(r2.status).toBe('context-only');
+ expect(r2.passages[0].target.text.trim()).toBe('Truong Sinh coaxed him:');
+});
+it('falls back to the enclosing trusted clause pair rather than the whole group when siblings inside it leave only whitespace',()=>{
+ const vi='Ta vừa đến thành. Viên ấy dẫn ta sang hữu. Vén áo đi vào trong.';
+ const en='I came to the city. An official led me right. Lifting my robe, I went inside.';
+ const vParts=['Ta vừa đến thành.','Viên ấy dẫn ta sang hữu.','Vén áo đi vào trong.'].map(q=>span(vi,q));
+ const eParts=['I came to the city.','An official led me right.','Lifting my robe,','I went inside.'].map(q=>span(en,q));
+ const a=plain(vi,en,{vi:[],en:[]},[]);
+ a.groups[0].parts={vi:vParts,en:eParts};
+ a.groups[0].clausePairs=[
+  {vi:vParts.slice(0,2),en:eParts.slice(0,2),score:.75,margin:.25},
+  {vi:[vParts[0]],en:[eParts[1]],score:.6,margin:.1},
+  {vi:[vParts[2]],en:eParts.slice(2),score:.7,margin:.25},
+ ];
+ const r=query(a,'vi',vParts[1]);
+ expect(r.status).toBe('context-only');
+ expect(r.passages[0].target.text).not.toContain('Lifting my robe');
+ expect(r.passages[0].target.text).toContain('An official led me right.');
+});
+it('takes the remainder of an enclosing clause pair even when nested sibling pairs appear at two granularities',()=>{
+ const vi='khinh người mà trọng của, mượn oai quyền làm bạo, buông tham dục thỏa ngông.';
+ const en='You scorn men and prize wealth. You use authority for tyranny, and you feed reckless pride.';
+ const vp=['khinh người mà trọng của,','mượn oai quyền làm bạo,','buông tham dục thỏa ngông.'].map(q=>span(vi,q));
+ const ep=['You scorn men and prize wealth.','You use authority for tyranny,','and you feed reckless pride.'].map(q=>span(en,q));
+ const a=plain(vi,en,{vi:[],en:[]},[['người','men'],['trọng','prize']]);
+ a.groups[0].parts={vi:vp,en:ep};
+ a.groups[0].clausePairs=[
+  {vi:vp,en:ep,score:.71,margin:.4},
+  {vi:vp.slice(1),en:ep.slice(1),score:.65,margin:.3},
+  {vi:[vp[1]],en:[ep[1]],score:.64,margin:.3},
+  {vi:[vp[2]],en:[ep[2]],score:.41,margin:.05,residual:true},
+ ];
+ const r=query(a,'en',ep[0]);
+ expect(r.passages.flatMap(p=>p.highlights.map(h=>vi.slice(h.start,h.end)))).toEqual(['khinh người mà trọng của,']);
+ // When siblings leave a disproportionately short or long remainder in the parent pair (<1/3 or >3x), remainderTarget must abstain.
+ const oddVi='Ngắn, dài thêm rất nhiều chữ khác nữa.';
+ const oddEn='The governor had only been in office one month before he fell grievously ill. Other clause.';
+ const ovp=['Ngắn,','dài thêm rất nhiều chữ khác nữa.'].map(q=>span(oddVi,q)),oep=['The governor had only been in office one month before he fell grievously ill.','Other clause.'].map(q=>span(oddEn,q));
+ const aOdd=plain(oddVi,oddEn,{vi:[],en:[]},[['Ngắn','office']]);aOdd.groups[0].parts={vi:ovp,en:oep};
+ aOdd.groups[0].clausePairs=[{vi:ovp,en:oep,score:.75,margin:.4},{vi:[ovp[1]],en:[oep[1]],score:.7,margin:.3}];
+ expect(query(aOdd,'en',oep[0]).passages.flatMap(p=>p.highlights)).toEqual([]);
+});
