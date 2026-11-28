@@ -240,4 +240,44 @@ class ContextAlignmentTests(unittest.TestCase):
         near=e[[0,1,3,4,5,2]+list(range(6,40))]
         self.assertEqual(len([p for p in _pairs(left,near,.35,True,ordered=True) if 2 in p['vi']]),1)
 
+    def test_labse_sort_by_len_restores_original_order_and_handles_fp16(self):
+        import torch
+        from types import SimpleNamespace
+        from run import labse_encode
+        class Tokenizer:
+            def __call__(self,texts,**_):
+                self.texts=texts
+                return {'input_ids':torch.tensor([[1],[2]]) if texts[0]=='s' else torch.tensor([[2],[1]]),
+                        'attention_mask':torch.ones((2,1),dtype=torch.long),
+                        'overflow_to_sample_mapping':torch.tensor([0,1])}
+        class Model:
+            def __call__(self,input_ids,**_):
+                vals=torch.tensor([[0.,0.],[1.,0.],[0.,1.]],dtype=torch.float16)
+                return SimpleNamespace(last_hidden_state=vals[input_ids[:,0]][:,None,:])
+        tok=Tokenizer();dense={'linear.weight':torch.eye(2),'linear.bias':torch.zeros(2)}
+        result=labse_encode(['very long','s'],tok,Model(),dense,batch_size=1,sort_by_len=True)
+        self.assertEqual(tok.texts,['s','very long'])
+        np.testing.assert_allclose(result,[[0.,1.],[1.,0.]],atol=1e-3)
+
+    def test_batch_token_vectors_skips_special_tokens_and_restores_order(self):
+        import torch
+        from types import SimpleNamespace
+        from run import batch_token_vectors
+        class Tokenizer:
+            def __call__(self,texts,**_):
+                self.texts=texts
+                return {'input_ids':torch.tensor([[10,20,0],[30,40,50]]),
+                        'attention_mask':torch.tensor([[1,1,0],[1,1,1]]),
+                        'offset_mapping':torch.tensor([[[0,0],[0,1],[0,0]],[[0,0],[2,4],[4,5]]]),
+                        'overflow_to_sample_mapping':torch.tensor([0,1])}
+        class Model:
+            def __call__(self,input_ids,**_):
+                hidden=input_ids[...,None].float()
+                return SimpleNamespace(hidden_states=[None]*8+[hidden])
+        tok=Tokenizer()
+        out=batch_token_vectors(['long text','ab'],tok,Model(),batch_size=1,sort_by_len=True)
+        self.assertEqual(tok.texts,['ab','long text'])
+        self.assertEqual([(a,b,float(v[0])) for a,b,v in out['ab']],[(0,1,20.0)])
+        self.assertEqual([(a,b,float(v[0])) for a,b,v in out['long text']],[(2,4,40.0),(4,5,50.0)])
+
 if __name__=='__main__':unittest.main()

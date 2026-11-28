@@ -125,7 +125,7 @@ def reference_context(item,locale,text,note=None,reference_text=None):
     visit(text if reference_text is None else reference_text,note,0)
     return mask_references(text).strip()+ ('\n'+'\n'.join(parts) if parts else '')
 
-def align_contexts(item,encode):
+def align_contexts(item,encode,rerank=None):
     if 'units' not in item or 'structures' not in item:raise ValueError('Context units and structures are required')
     units={l:_context_units(item,l) for l in ['vi','en']};groups=[];note_pairs=[];item['poemPairs']=[]
     def fine(left,right,section):
@@ -173,6 +173,13 @@ def align_contexts(item,encode):
         groups=place_orphans(item,groups,encode,units,section)
         groups=rescue_paragraph_orphans(item,groups,encode,units,section)
     add_clause_pairs(groups,encode,item['editions'])
+    if rerank is not None:
+        from rerank_alignment import rerank_orphan_gaps,rerank_weak_clusters,add_reranked_clause_pairs
+        before=len(groups)
+        groups=rerank_orphan_gaps(item,groups,rerank,units=units)
+        groups=rerank_weak_clusters(item,groups,rerank)
+        if len(groups)!=before:add_clause_pairs(groups,encode,item['editions'])
+        add_reranked_clause_pairs(groups,rerank,item['editions'])
     return groups,note_pairs
 
 _word_pattern=regex.compile(r"[\p{L}\p{M}]+(?:['’][\p{L}\p{M}]+)*")

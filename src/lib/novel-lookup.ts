@@ -229,7 +229,7 @@ function labelledAnswer(g:AlignmentArtifact['groups'][number],request:LookupRequ
   const inner=pairs.length===1&&!(pairs[0][locale].start===content[0].start&&pairs[0][locale].end===content.at(-1)!.end);
   return {spans:pairs.map(p=>({...p[targetLocale]})),covered:pairs.map(p=>({...p[locale]})),inner};
 }
-// A phrase pair is only used for a selection that is exactly its source window (edge punctuation and note markers aside).
+// A phrase pair is only used for a selection that is exactly its source window (edge punctuation, note markers, and leading/trailing function words aside).
 function phraseTarget(g:AlignmentArtifact['groups'][number],request:LookupRequest,text:string,locale:Locale,targetLocale:Locale):{source:TextSpan;target:TextSpan}|null{
   if(!g.phrasePairs?.length)return null;
   let start=request.start,end=request.end;
@@ -237,9 +237,15 @@ function phraseTarget(g:AlignmentArtifact['groups'][number],request:LookupReques
   while(start<end&&edge.test(text[start]))start++;
   for(let before=-1;before!==end;){before=end;const marker=/\(\d{1,3}\)$/u.exec(text.slice(start,end));if(marker)end-=marker[0].length;while(end>start&&edge.test(text[end-1]))end--;}
   if(end<=start)return null;
-  const found=g.phrasePairs.filter(p=>p.from===locale&&p[locale].start===start&&p[locale].end===end&&p.score>=.65&&p.margin>=.15).sort((a,b)=>b.score-a.score);
+  let found=g.phrasePairs.filter(p=>p.from===locale&&p[locale].start===start&&p[locale].end===end&&p.score>=.65&&p.margin>=.15).sort((a,b)=>b.score-a.score);
+  if(!found.length&&!onlyFunctionWords(text.slice(start,end),locale)){
+    const trimFn=(lo:number,hi:number)=>lo>=hi||!/[\p{L}\p{M}\p{N}]/u.test(text.slice(lo,hi))||onlyFunctionWords(text.slice(lo,hi),locale);
+    found=g.phrasePairs
+      .filter(p=>p.from===locale&&p[locale].start<end&&start<p[locale].end&&p.score>=.72&&p.margin>=.15&&trimFn(Math.min(start,p[locale].start),Math.max(start,p[locale].start))&&trimFn(Math.min(end,p[locale].end),Math.max(end,p[locale].end)))
+      .sort((a,b)=>Math.abs(a[locale].start-start)+Math.abs(a[locale].end-end)-(Math.abs(b[locale].start-start)+Math.abs(b[locale].end-end))||b.score-a.score);
+  }
   const best=found[0];
-  if(!best||found.some(p=>(p[targetLocale].start!==best[targetLocale].start||p[targetLocale].end!==best[targetLocale].end)&&p.score>best.score-.03))return null;
+  if(!best||found.some(p=>p[locale].start===best[locale].start&&p[locale].end===best[locale].end&&(p[targetLocale].start!==best[targetLocale].start||p[targetLocale].end!==best[targetLocale].end)&&p.score>best.score-.03))return null;
   return {source:{start,end},target:{...best[targetLocale]}};
 }
 // A clause no pair names of its own can sit inside a trusted pair whose other clauses are named by trusted pairs nested in it: what is left of the outer pair on the other side is its counterpart

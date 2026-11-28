@@ -1,4 +1,5 @@
 {
   "sentence": {"id":"sentence-transformers/LaBSE","revision":"836121a0533e5664b21c7aacc5d22951f2b8b25b","license":"Apache-2.0","pooling":"cls-dense-tanh-normalize"},
-  "word": {"id":"google-bert/bert-base-multilingual-cased","revision":"3f076fdb1ab68d5b2880cb87a0886f315b8146f8","license":"Apache-2.0"}
+  "word": {"id":"google-bert/bert-base-multilingual-cased","revision":"3f076fdb1ab68d5b2880cb87a0886f315b8146f8","license":"Apache-2.0"},
+  "rerank": {"id":"BAAI/bge-reranker-v2-m3","revision":"953dc6f6f85a1b2dbfca4c34a2796e7dde08d41e","license":"MIT"}
 }
