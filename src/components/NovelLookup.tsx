@@ -5,7 +5,7 @@ import {Panel} from "./Ui";
 import {lookupArtifact,lookupStatusMessage,type ComparisonFocus,type LookupRequest,type LookupResult} from "../lib/novel-lookup";
 import type {Book} from '../lib/types';
 
-export default function NovelLookup({request,onClose,onCompare,book,offline=false}:{request:LookupRequest;onClose:()=>void;onCompare:(focus?:ComparisonFocus)=>void;book:Book;offline?:boolean}){
+export default function NovelLookup({request,onClose,onCompare,onSelectRequest,book,offline=false}:{request:LookupRequest;onClose:()=>void;onCompare:(focus?:ComparisonFocus)=>void;onSelectRequest?:(next:LookupRequest)=>void;book:Book;offline?:boolean}){
   const [result,setResult]=useState<LookupResult|null>(null),[error,setError]=useState(''),[attempt,setAttempt]=useState(0);
   const [downloaded,setDownloaded]=useState(false);
   const L=(vi:string,en:string)=>request.locale==='vi'?vi:en;
@@ -56,21 +56,28 @@ export default function NovelLookup({request,onClose,onCompare,book,offline=fals
   }))??[];
   const sourceCuts=[...new Set([request.start,...(Array.isArray(result?.sourceBreaks)?result.sourceBreaks:[]).filter(b=>Number.isSafeInteger(b)&&b>request.start&&b<request.end),request.end])].sort((a,b)=>a-b);
   return <div className="novel-lookup"><Panel title={L('Tra trong hai bản Novel','Look up in both Novel editions')} onClose={onClose} closeLabel={L('Đóng','Close')}>
-    <p className="lookup-direction">{request.locale.toUpperCase()} → {request.locale==='vi'?'EN':'VI'}</p>
-    <blockquote className="lookup-source">{sourceCuts.slice(0,-1).map((a,i)=><span key={a}>{request.text.slice(a-request.start,sourceCuts[i+1]-request.start)}{i<sourceCuts.length-2&&<br/>}</span>)}</blockquote>
-    {!result&&!error&&<p role="status">{L('Đang tìm phần tương ứng…','Finding the corresponding passage…')}</p>}
-    {error&&<div role="alert"><p>{error==='selection'?L('Hãy chọn đoạn ngắn hơn, tối đa 2.000 ký tự.','Choose a shorter passage, up to 2,000 characters.'):L('Chưa tải được kết quả. Hãy thử lại.','Could not load the result. Please try again.')}</p><button className="secondary-button" onClick={()=>setAttempt(a=>a+1)}>{L('Thử lại','Retry')}</button></div>}
-    {result&&<>
-      {downloaded&&<p className="tiny muted">{L('Dùng dữ liệu đã tải trên thiết bị','Using data downloaded on this device')}</p>}
-      {offline&&result.status==='pending'&&<p>{L('Chưa tải dữ liệu tra của chương này. Hãy cập nhật bản tải khi có mạng.','Lookup data for this chapter has not been downloaded. Update the download when online.')}</p>}
-      {message&&<p role="status">{message}</p>}
-      {result.passages.length>0&&<>
-        <p className="lookup-confidence">{result.status==='uncertain'?L('Chưa chắc chắn · gợi ý tự động','Uncertain · automatic suggestion'):L('Gợi ý đối ứng trong sách','Suggested counterpart in the book')}</p>
-        {terms.length===1&&terms[0].length<=200&&<p className="lookup-terms">{terms[0]}</p>}
-        {result.passages.map((p,i)=><div className="lookup-passage" key={i} lang={result.targetLocale}><p>{marked(p)}</p></div>)}
-        <button className="secondary-button" onClick={compare}><BookOpen size={16}/>{L('Mở đối chiếu','Open comparison')}</button>
+    <div className="lookup-scroll">
+      <p className="lookup-direction">{request.locale.toUpperCase()} → {request.locale==='vi'?'EN':'VI'}</p>
+      <blockquote className="lookup-source">{sourceCuts.slice(0,-1).map((a,i)=><span key={a}>{request.text.slice(a-request.start,sourceCuts[i+1]-request.start)}{i<sourceCuts.length-2&&<br/>}</span>)}</blockquote>
+      {!result&&!error&&<p role="status">{L('Đang tìm phần tương ứng…','Finding the corresponding passage…')}</p>}
+      {error&&<div role="alert"><p>{error==='selection'?L('Hãy chọn đoạn ngắn hơn, tối đa 2.000 ký tự.','Choose a shorter passage, up to 2,000 characters.'):L('Chưa tải được kết quả. Hãy thử lại.','Could not load the result. Please try again.')}</p><button className="secondary-button" onClick={()=>setAttempt(a=>a+1)}>{L('Thử lại','Retry')}</button></div>}
+      {result&&<>
+        {downloaded&&<p className="tiny muted">{L('Dùng dữ liệu đã tải trên thiết bị','Using data downloaded on this device')}</p>}
+        {offline&&result.status==='pending'&&<p>{L('Chưa tải dữ liệu tra của chương này. Hãy cập nhật bản tải khi có mạng.','Lookup data for this chapter has not been downloaded. Update the download when online.')}</p>}
+        {message&&(result.phraseSuggestion&&result.phraseSuggestionSpan&&onSelectRequest
+          ?<div className="lookup-suggestion"><p role="status">{message}</p><button type="button" className="secondary-button" onClick={()=>onSelectRequest({...request,...result.phraseSuggestionSpan!,text:result.phraseSuggestion!})}>{L(`Tra “${result.phraseSuggestion}”`,`Look up “${result.phraseSuggestion}”`)}</button></div>
+          :<p role="status">{message}</p>)}
+        {result.passages.length>0&&<>
+          <p className="lookup-confidence">{result.status==='uncertain'?L('Chưa chắc chắn · gợi ý tự động','Uncertain · automatic suggestion'):L('Gợi ý đối ứng trong sách','Suggested counterpart in the book')}</p>
+          {terms.length===1&&terms[0].length<=200&&<p className="lookup-terms">{terms[0]}</p>}
+          {result.passages.map((p,i)=><div className="lookup-passage" key={i} lang={result.targetLocale}><p>{marked(p)}</p></div>)}
+        </>}
       </>}
-      {!result.passages.length&&result.status!=='missing'&&<button className="secondary-button" onClick={()=>onCompare()}>{L('Đối chiếu cả chương','Compare the whole chapter')}</button>}
-    </>}
+    </div>
+    {result&&(result.passages.length>0||result.status!=='missing')&&<div className="lookup-actions">
+      {result.passages.length>0
+        ?<button className="secondary-button" onClick={compare}><BookOpen size={16}/>{L('Mở đối chiếu','Open comparison')}</button>
+        :<button className="secondary-button" onClick={()=>onCompare()}>{L('Đối chiếu cả chương','Compare the whole chapter')}</button>}
+    </div>}
   </Panel></div>;
 }

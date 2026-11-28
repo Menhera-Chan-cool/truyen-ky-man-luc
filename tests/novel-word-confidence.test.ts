@@ -74,6 +74,7 @@ it('abstains with a whole-phrase hint when a sub-word resolves only to the whole
  expect(wordOnly.status).toBe('context-only');
  expect(wordOnly.passages.flatMap(p=>p.highlights)).toEqual([]);
  expect(wordOnly.phraseSuggestion).toBe('For this reason');
+ expect(wordOnly.phraseSuggestionSpan).toEqual(span(en,'For this reason'));
  expect(lookupStatusMessage(wordOnly,'en')).toContain('For this reason');
  expect(lookupStatusMessage(wordOnly,'vi')).toContain('For this reason');
  const ps=en.indexOf('For this reason'),whole=lookupArtifact(a,{chapterId:'chapter-15',locale:'en',revision:1,start:ps,end:ps+'For this reason'.length,text:'For this reason'});

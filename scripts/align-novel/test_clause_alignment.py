@@ -57,6 +57,17 @@ class ClauseAlignmentTests(unittest.TestCase):
         add_clause_pairs([g],encode,{'vi':{'text':'A, (4) B.'},'en':{'text':'X. Y.'}})
         self.assertTrue(g['clausePairs']);self.assertEqual(g['clausePairs'][0]['vi'][1]['start'],7)
 
+    def test_does_not_downgrade_confident_pair_to_subthreshold_nested_window(self):
+        from prose_alignment import add_clause_pairs
+        g={'section':'story','viInput':join_units([unit('A B.',0)]),'enInput':join_units([unit('X,',0),unit('Y.',3)])}
+        # [0]<->[0,1] scores 0.508 (>= 0.5), while nested [0]<->[1] scores only 0.485 (< 0.5, within 0.03): keep the whole 0.508 pair.
+        def encode(texts):
+            return np.array([[1.,0.] if t=='A B.' else ([.508,.861] if t=='X, Y.' else ([.485,.875] if t=='Y.' else [0.,1.])) for t in texts])
+        add_clause_pairs([g],encode)
+        self.assertEqual(len(g['clausePairs']),1)
+        self.assertGreaterEqual(g['clausePairs'][0]['score'],.5)
+        self.assertEqual(len(g['clausePairs'][0]['en']),2)
+
 
 def vector(*values):
     return np.array(list(values)+[0.]*(6-len(values)),dtype=float)

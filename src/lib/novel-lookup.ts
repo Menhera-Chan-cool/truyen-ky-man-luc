@@ -35,7 +35,7 @@ export type LookupRequest = {chapterId:string;locale:Locale;revision:number;star
 export type LookupPassage = {source:TextSpan&{text:string};target:TextSpan&{text:string;breaks?:number[]};highlights:TextSpan[];found?:TextSpan[]};
 export type ComparisonFocus = Record<Locale,TextSpan&{text:string;revision:number}>;
 export type LookupResult = {status:"match"|"uncertain"|"context-only"|"unavailable"|"stale"|"pending"|"missing";
-  targetLocale:Locale;targetRevision?:number;sourceBreaks?:number[];unmatchedSource?:TextSpan[];partial?:boolean;phraseSuggestion?:string;passages:LookupPassage[]};
+  targetLocale:Locale;targetRevision?:number;sourceBreaks?:number[];unmatchedSource?:TextSpan[];partial?:boolean;phraseSuggestion?:string;phraseSuggestionSpan?:TextSpan;passages:LookupPassage[]};
 export function lookupStatusMessage(result:Pick<LookupResult,'status'|'partial'|'unmatchedSource'|'passages'|'phraseSuggestion'>,locale:Locale):string|undefined{
   const L=(vi:string,en:string)=>locale==='vi'?vi:en;
   if(result.partial&&result.passages.some(p=>p.highlights.length))return L('Phần được tô sáng là phần tìm được; phần còn lại của vùng chọn chưa có đối ứng tin cậy.','The highlighted part was found; the rest of the selection has no reliable counterpart.');
@@ -350,10 +350,10 @@ const titledNames=[
  {en:/\bduke\b/i,vi:/(?:^|\s)(?:quốc\s+công|công)(?=\s|$)/iu,enTitle:'Duke',viTitle:'(?:quốc\\s+công|công)'},
  {en:/\blord\b/i,vi:/(?:^|\s)(?:ông|công)(?=\s|$)/iu,enTitle:'Lord',viTitle:'(?:ông|công)'},
  {en:/\bmaster\b/i,vi:/(?:^|\s)(?:tiên\s+sinh|thầy|cụ)(?=\s|$)/iu,enTitle:'Master',viTitle:'(?:tiên\\s+sinh|thầy|cụ)'},
- {en:/\blady\b/i,vi:/(?:^|\s)(?:phu\s+nhân|nương(?:\s+tử)?|bà)(?=\s|$)/iu,enTitle:'Lady',viTitle:'(?:phu\\s+nhân|nương(?:\\s+tử)?|bà)'},
+ {en:/\blady\b/i,vi:/(?:^|\s)(?:phu\s+nhân|nương(?:\s+tử)?|bà|nàng)(?=\s|$)/iu,enTitle:'Lady',viTitle:'(?:phu\\s+nhân|nương(?:\\s+tử)?|bà|nàng)'},
  {en:/\bgeneral\b/i,vi:/(?:^|\s)(?:tướng\s+quân|tướng)(?=\s|$)/iu,enTitle:'General',viTitle:'(?:tướng\\s+quân|tướng)'},
 ];
-const nameRank=/^(?:hegemon|king|emperor|duke|lord|master|lady|general|bá|vương|vua|hoàng|đế|quốc|công|ông|tiên|sinh|thầy|cụ|phu|nhân|nương|tử|bà|tướng|quân|of)$/iu;
+const nameRank=/^(?:hegemon|king|emperor|duke|lord|master|lady|general|bá|vương|vua|hoàng|đế|quốc|công|ông|tiên|sinh|thầy|cụ|phu|nhân|nương|tử|bà|nàng|tướng|quân|of)$/iu;
 function nameSelection(text:string){
  const words=text.match(/[\p{L}\p{M}]+(?:['’][\p{L}\p{M}]+)*/gu)??[];
   if(words.length<2||words.length>6)return false;
@@ -414,22 +414,35 @@ function absorbSentences(a:AlignmentArtifact,request:LookupRequest,result:Lookup
   // A partial answer already shows the part that was found: the whole passage replaces it only when it is no longer than 1.6 times what the selection should translate to
   // (the English side often splits one Vietnamese sentence, so a passage far longer holds more than the sentence: "mỉa Thiên Tôn" is not the whole Vietnamese sentence around it).
   if(result.partial&&p.target.end-p.target.start>1.6*(request.end-request.start)*(l==='vi'?1.17:1/1.17))return result;
-  if(!k||k!==wholeSentences(a.editions[o].text,p.target.start,p.target.end,o))return result;
+  const kO=wholeSentences(theirs,p.target.start,p.target.end,o);
+  if(!k)return result;
   const all=a.refinementVersion===1?a.refinedGroups??a.groups:a.groups,own=all.filter(g=>(g.parts?.[l]??[g[l]]).some(s=>overlaps(s,request)));
-  if(!own.length||own.some(g=>(g.section!=='story'&&g.section!=='critique')||g.tracks||g.kind==='lexical'||g.score<.5||g.margin<.015))return result;
+  const expected=(request.end-request.start)*(l==='vi'?1.17:1/1.17),inPas=(f:readonly [number,number])=>f[0]>=p.target.start&&f[1]<=p.target.end;
+  const asymmetric=kO!==k;
+  if(asymmetric){
+    // Classical Vietnamese and English often split 1-vs-N sentences or separate independent clauses with commas rather than periods;
+    // accept a single complete unsplit passage of matching length when links strongly anchor every target sentence without crossing an unclosed period.
+    if(result.partial||k!==1||parts.length!==1)return result;
+    const tLen=p.target.end-p.target.start;
+    if(tLen<.5*expected||tLen>1.6*expected)return result;
+    if(kO===0&&/[.!?…]["”’)\]]*\s+[\p{L}\p{N}]/u.test(analysisText(p.target.text,false)))return result;
+  }
+  const inRequest=(f:readonly [number,number])=>f[0]>=request.start&&f[1]<=request.end;
+  const content=(k:{score:number;vi:[number,number];en:[number,number]})=>k.score>=ABSORB_LINK&&inRequest(k[l])&&/\p{L}/u.test(a.editions[l].text.slice(...k[l]))&&!onlyFunctionWords(a.editions[l].text.slice(...k[l]),l);
+  const links=own.flatMap(g=>g.links.filter(content)),held=links.filter(k=>inPas(k[o])).reduce((n,k)=>n+k.score,0),beside=links.filter(k=>!inPas(k[o])).reduce((n,k)=>n+k.score,0);
+  const strongHeld=held>=5&&beside===0;
+  if(!own.length||own.some(g=>(g.section!=='story'&&g.section!=='critique')||g.tracks||g.kind==='lexical'||g.score<.38||g.margin<(strongHeld?-.1:-.05)))return result;
+  const weakOwn=own.some(g=>g.score<.5||g.margin<.015);
+  if(weakOwn&&own.reduce((n,g)=>n+g.score,0)/own.length<.46)return result;
   if(all.some(g=>!own.includes(g)&&overlaps(g[o],p.target)))return result;
   const inside=(s:TextSpan)=>s.start>=request.start&&s.end<=request.end;
   const rival=(g:typeof own[number])=>g.clausePairs?.length?g.clausePairs.some(c=>trusted(c)&&!c[l].some(s=>overlaps(s,request))&&c[o].some(s=>overlaps(s,p.target))):!inside(g[l]);
   if(own.some(rival))return result;
-  // The sentences correspond only if the words of the selection reach the passage: a group that holds many sentences against one can leave the last English clause as the grounded context of all of them
-  // (chapter 4, "In this alone he fell short." answered four Vietnamese sentences that do not translate it).
-  const inRequest=(f:readonly [number,number])=>f[0]>=request.start&&f[1]<=request.end,inPassage=(f:readonly [number,number])=>f[0]>=p.target.start&&f[1]<=p.target.end;
-  const content=(k:{score:number;vi:[number,number];en:[number,number]})=>k.score>=ABSORB_LINK&&inRequest(k[l])&&/\p{L}/u.test(a.editions[l].text.slice(...k[l]))&&!onlyFunctionWords(a.editions[l].text.slice(...k[l]),l);
-  const links=own.flatMap(g=>g.links.filter(content)),held=links.filter(k=>inPassage(k[o])).reduce((n,k)=>n+k.score,0),beside=links.filter(k=>!inPassage(k[o])).reduce((n,k)=>n+k.score,0);
-  // ... and the passage must hold what they reach: words that land beside it (the next Vietnamese sentence of "Hoang had held his office for only a month when he was struck by a sudden madness.") mean it stops short.
-  const expected=(request.end-request.start)*(l==='vi'?1.17:1/1.17);
-  // (A group that carries no word links at all, as in a hand-made artifact, has nothing to test.)
-  if(own.some(g=>g.links.length)&&(!held||(p.target.end-p.target.start<ABSORB_NARROW*expected&&beside>ABSORB_OUT*held)))return result;
+  if(asymmetric){
+    if(!own.some(g=>g.links.length)||held<2||beside>.25*held)return result;
+    if(kO>=2&&[...new Intl.Segmenter(o,{granularity:'sentence'}).segment(analysisText(p.target.text,false))].filter(s=>/\p{L}/u.test(s.segment)).some(s=>!links.some(lk=>lk[o][0]<p.target.start+s.index+s.segment.length&&lk[o][1]>p.target.start+s.index)))return result;
+  }else if(own.some(g=>g.links.length)&&(!held||(weakOwn&&(held<1.5||beside>.25*held))||(p.target.end-p.target.start<ABSORB_NARROW*expected&&beside>ABSORB_OUT*held)))return result;
+  if(weakOwn&&!own.some(g=>g.links.length))return result;
   const text=a.editions[o].text.slice(p.target.start,p.target.end),{unmatchedSource:_,partial:__,...rest}=result;
   return {...rest,status:'uncertain',passages:[{...p,highlights:[{start:p.target.start+text.length-text.trimStart().length,end:p.target.end-(text.length-text.trimEnd().length)}]}]};
 }
@@ -686,7 +699,7 @@ function lookupBase(artifact:AlignmentArtifact,request:LookupRequest,useLabels:b
     if(around)return {status:'context-only',targetLocale,targetRevision:target.revision,passages:[{source:{start:request.start,end:request.end,text:request.text},target:{...around,text:target.text.slice(around.start,around.end),breaks:target.breaks?.filter(b=>b>around.start&&b<around.end)},highlights:[]}],unmatchedSource:[{start:request.start,end:request.end}]};
     return empty("unavailable");
   }
-  let uncertain=remaining.some(s=>source.text.slice(s.start,s.end).trim()),hasWords=false,incompleteWords=false,weakest=1,partial=false,phraseSuggestion:string|undefined;
+  let uncertain=remaining.some(s=>source.text.slice(s.start,s.end).trim()),hasWords=false,incompleteWords=false,weakest=1,partial=false,phraseSuggestion:string|undefined,phraseSuggestionSpan:TextSpan|undefined;
   const passages:LookupPassage[]=[];
   const contexts:TextSpan[]=[];
   const unmatchedSource:TextSpan[]=[],full:boolean[]=[];
@@ -780,6 +793,16 @@ function lookupBase(artifact:AlignmentArtifact,request:LookupRequest,useLabels:b
           return claimedByOthers.some(o=>o.start<t.end&&o.end>t.start&&!(o.start<s.end&&o.end>s.start))?s:{start:t.start,end:t.end};
         };
         spans.push(...keep.map(c=>widen(c.span)));
+      }
+      // Inside a multi-word phrase, an unlinked content word can use an unclaimed strong exact single-word phrase pair ("tình" ↔ "hearts" in "hai tình gắn bó").
+      if(!poem&&!named&&g.kind!=='lexical'&&!sentences.spans.length&&g.phrasePairs?.length&&(request.text.match(/[\p{L}\p{M}]+/gu)?.length??0)>1){
+        const from=Math.max(request.start,g[locale].start),end=Math.min(request.end,g[locale].end);
+        for(const m of source.text.slice(from,end).matchAll(/[\p{L}\p{M}]+/gu)){
+          const w={start:from+m.index,end:from+m.index+m[0].length};
+          if(onlyFunctionWords(m[0],locale)||[...coveredWords,...sentences.covered].some(s=>s.start<=w.start&&s.end>=w.end))continue;
+          const p=g.phrasePairs.filter(x=>x[locale].start===w.start&&x[locale].end===w.end&&x.score>=.65&&x.margin>=.15&&(target.text.slice(x[targetLocale].start,x[targetLocale].end).match(/[\p{L}\p{M}\p{N}]+/gu)?.length??0)<=2&&!claimedByOthers.some(c=>c.start<x[targetLocale].end&&c.end>x[targetLocale].start)).sort((a,b)=>b.score-a.score)[0];
+          if(p){spans.push(p[targetLocale]);coveredWords.push(w);uncertain=true;}
+        }
       }
     }
     let highlights=mergeSpans(nameTargets(spans,request,target.text,g[targetLocale],targetLocale),target.text);
@@ -916,7 +939,7 @@ function lookupBase(artifact:AlignmentArtifact,request:LookupRequest,useLabels:b
       if(enclosing&&highlights[0].start<=enclosing[targetLocale].start&&highlights[0].end>=enclosing[targetLocale].end&&!capName(source.text.slice(enclosing[locale].start,enclosing[locale].end))&&!capName(target.text.slice(enclosing[targetLocale].start,enclosing[targetLocale].end))){
         const rawOwn=g.links.filter(l=>l[locale][0]<tEnd&&l[locale][1]>tStart&&l.score>=.03).map(l=>wordSpan(target.text,...l[targetLocale],g[targetLocale]));
         const otherInPhrase=rawOwn.length>0&&g.links.some(l=>(l[locale][1]<=tStart||l[locale][0]>=tEnd)&&l[locale][0]>=enclosing[locale].start&&l[locale][1]<=enclosing[locale].end&&l.score>=.5&&!/^(?:a|an|the)$/iu.test(source.text.slice(...l[locale]))&&l[targetLocale][0]>=enclosing[targetLocale].start&&l[targetLocale][1]<=enclosing[targetLocale].end&&!rawOwn.some(o=>o.start<l[targetLocale][1]&&o.end>l[targetLocale][0]));
-        if(otherInPhrase){highlights=[];phraseSuggestion=source.text.slice(enclosing[locale].start,enclosing[locale].end);}
+        if(otherInPhrase){highlights=[];phraseSuggestionSpan={start:enclosing[locale].start,end:enclosing[locale].end};phraseSuggestion=source.text.slice(enclosing[locale].start,enclosing[locale].end);}
       }
     }
     hasWords ||= highlights.length>0;
@@ -1024,5 +1047,5 @@ function lookupBase(artifact:AlignmentArtifact,request:LookupRequest,useLabels:b
       if(wholeBefore)p.highlights=[{start,end}];
     }
   }
-  return {status:hasWords?(uncertain?"uncertain":"match"):"context-only",targetLocale,targetRevision:target.revision,sourceBreaks:source.breaks?.filter(b=>b>request.start&&b<request.end),passages:joined,...(unmatchedSource.length?{unmatchedSource}:{}),...(partial?{partial:true}:{}),...(!hasWords&&phraseSuggestion?{phraseSuggestion}:{})};
+  return {status:hasWords?(uncertain?"uncertain":"match"):"context-only",targetLocale,targetRevision:target.revision,sourceBreaks:source.breaks?.filter(b=>b>request.start&&b<request.end),passages:joined,...(unmatchedSource.length?{unmatchedSource}:{}),...(partial?{partial:true}:{}),...(!hasWords&&phraseSuggestion?{phraseSuggestion,...(phraseSuggestionSpan?{phraseSuggestionSpan}:{})}:{})};
 }

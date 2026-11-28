@@ -3163,7 +3163,7 @@ export default function Reader({
         <ReaderGuide locale={locale} onClose={closePanel} />
       )}
       {panel === "lookup" && lookupRequest?.chapterId===chapterId && lookupRequest.locale===locale && lookupRequest.revision===revision && (
-        <NovelLookup request={lookupRequest} book={book} offline={offline} onClose={closePanel} onCompare={(focus)=>{setComparisonFocus(focus);setPanel('parallel');}}/>
+        <NovelLookup request={lookupRequest} book={book} offline={offline} onClose={closePanel} onSelectRequest={setLookupRequest} onCompare={(focus)=>{setComparisonFocus(focus);setPanel('parallel');}}/>
       )}
       {panel === "parallel" && (
         <ParallelReader

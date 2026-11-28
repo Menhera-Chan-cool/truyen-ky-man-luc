@@ -55,6 +55,23 @@ test('looks up in Book mode without turning a page',async({page})=>{
  await page.getByRole('button',{name:'Tra VI↔EN',exact:true}).click();await expect(page.locator('.novel-lookup mark').first()).toContainText('China');
  await page.getByRole('button',{name:'Đóng',exact:true}).click();expect(await page.locator('.prose').evaluate(el=>getComputedStyle(el).transform)).toBe(before);
 });
+test('keeps lookup actions clear of the footer and follows one-tap phrase suggestions',async({page,isMobile})=>{
+ if(!isMobile)await page.setViewportSize({width:1280,height:800});
+ await page.goto('/en/read/chapter-15');await expect(page.locator('.reader-shell')).toHaveAttribute('data-ready','true');
+ await select(page,'reason');
+ await page.getByRole('button',{name:'Look up VI↔EN',exact:true}).click();
+ const sugButton=page.getByRole('button',{name:'Look up “For this reason”',exact:true});
+ await expect(sugButton).toBeVisible();
+ await sugButton.click();
+ await expect(page.locator('.novel-lookup mark').first()).toContainText('Bởi vậy');
+ if(!isMobile){
+  const panel=await page.locator('.novel-lookup .reader-panel').boundingBox();
+  const compare=await page.getByRole('button',{name:'Open comparison',exact:true}).boundingBox();
+  expect(panel).not.toBeNull();expect(compare).not.toBeNull();
+  expect(panel!.y+panel!.height).toBeLessThanOrEqual(735);
+  expect(compare!.y+compare!.height).toBeLessThanOrEqual(panel!.y+panel!.height);
+ }
+});
 test('keeps downloaded lookup data after a failed update and resolves it with no network',async({page,context})=>{
  test.setTimeout(120000);await page.goto('/vi/read/chapter-1');await expect(page.locator('.reader-shell')).toHaveAttribute('data-ready','true');
  await page.evaluate(async()=>{

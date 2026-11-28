@@ -85,3 +85,59 @@ class ProseParentTests(unittest.TestCase):
         right=np.stack([vecs[f'e{i}'] for i in range(6)])
         pairs=_pairs(left,right,.35,True,ordered=True)
         self.assertFalse(any(p['vi']==[0] and p['en']==[5] for p in pairs))
+
+    def test_adopts_orphaned_sub_clause_strictly_inside_one_prose_unit_but_not_outside_units(self):
+        from prose_alignment import adopt_orphans
+        vi='Quân giặc vây chặt, không có quân ứng viện.'
+        en='The enemy closed in, cut off and without reinforcements.'
+        units={'vi':[unit(vi,0)],'en':[unit(en,0)]}
+        item={'editions':{'vi':{'text':vi,'breaks':[]},'en':{'text':en,'breaks':[]}},'structures':{'vi':{},'en':{}}}
+        en_head=unit('The enemy closed in,',0)
+        contexts=[{'section':'story','score':.65,'margin':.1,'primary':{'vi':True,'en':True},'viInput':join_units(units['vi']),'enInput':join_units([en_head])}]
+        def encode(texts):
+            return np.array([[1.,0.] if ('without reinforcements' in t or 'ứng viện' in t) else [.7,.714] for t in texts])
+        result=adopt_orphans(item,contexts,encode,units=units,section='story')
+        self.assertIn('without reinforcements.',result[0]['enInput']['text'])
+        # A gap that lies outside every unit of the section (e.g. a poem or different section) must stay untouched.
+        other_units={'vi':[unit(vi,0)],'en':[en_head]}
+        untouched=adopt_orphans(item,contexts,lambda _:self.fail('Must not adopt gap outside section units'),units=other_units,section='story')
+        self.assertEqual(untouched,contexts)
+
+    def test_adopts_end_of_paragraph_orphan_even_when_next_group_starts_new_paragraph(self):
+        from prose_alignment import adopt_orphans
+        vi='Nàng ra bến sông ngửa mặt lên trời than rằng:\nĐoạn sau.'
+        en='She went to the river, looked up and lamented:\nNext paragraph.'
+        vi_u=[unit('Nàng ra bến sông ngửa mặt lên trời than rằng:',0),unit('Đoạn sau.',47)]
+        en_u=[unit('She went to the river,',0),unit('looked up and lamented:',23),unit('Next paragraph.',47)]
+        item={'editions':{'vi':{'text':vi,'breaks':[46]},'en':{'text':en,'breaks':[46]}},'structures':{'vi':{},'en':{}}}
+        contexts=[
+            {'section':'story','score':.68,'margin':.2,'primary':{'vi':True,'en':True},'viInput':join_units([vi_u[0]]),'enInput':join_units([en_u[0]])},
+            {'section':'story','score':.85,'margin':.4,'primary':{'vi':True,'en':True},'viInput':join_units([vi_u[1]]),'enInput':join_units([en_u[2]])},
+        ]
+        def encode(texts):
+            out=[]
+            for t in texts:
+                if 'Next' in t or 'Đoạn' in t:out.append([0.,1.])
+                elif 'lamented' in t or 'than rằng' in t:out.append([1.,0.])
+                else:out.append([.72,.694])
+            return np.array(out)
+        result=adopt_orphans(item,contexts,encode,units={'vi':vi_u,'en':en_u},section='story')
+        self.assertIn('looked up and lamented:',result[0]['enInput']['text'])
+        self.assertNotIn('Next paragraph.',result[0]['enInput']['text'])
+
+    def test_mid_sentence_continuation_uses_lower_gain_threshold_than_separate_sentence(self):
+        from prose_alignment import adopt_orphans
+        vi='Quân giặc vây chặt, không có quân ứng viện.'
+        en_mid='The enemy closed in, without reinforcements.'
+        en_end='The enemy closed in. Without reinforcements.'
+        def run(en_text,head_text,tail_text):
+            vi_u=[unit(vi,0)]
+            en_u=[unit(head_text,0),unit(tail_text,len(head_text)+1)]
+            item={'editions':{'vi':{'text':vi,'breaks':[]},'en':{'text':en_text,'breaks':[]}},'structures':{'vi':{},'en':{}}}
+            contexts=[{'section':'story','score':.7,'margin':.1,'primary':{'vi':True,'en':True},'viInput':join_units(vi_u),'enInput':join_units([en_u[0]])}]
+            def encode(texts):
+                # base dot = 0.70, grown dot = 0.72 -> gain +0.02 (between ORPHAN_CONT_GAIN 0.012 and ORPHAN_GAIN 0.04)
+                return np.array([[1.,0.] if 'ứng viện' in t else ([.72,.694] if 'reinforcements' in t else [.70,.714]) for t in texts])
+            return adopt_orphans(item,contexts,encode,units={'vi':vi_u,'en':en_u},section='story')[0]['enInput']['text']
+        self.assertIn('without reinforcements.',run(en_mid,'The enemy closed in,','without reinforcements.'))
+        self.assertNotIn('Without reinforcements.',run(en_end,'The enemy closed in.','Without reinforcements.'))

@@ -199,6 +199,12 @@ it('resolves Ch 5 Jiang / Khuong / Te Khuong via split note headwords and Sino-V
  expect(viMatchesPinyin(['tề','khương'],'Qi Jiang')).toBe(true);
  expect(viMatchesPinyin(['dị','an'],"Yi'an")).toBe(true);
  expect(viMatchesPinyin(['hy','chi'],'Xizhi')).toBe(true);
+ expect(viMatchesPinyin(['điền','hoành'],'Tian Heng')).toBe(true);
+ expect(viMatchesPinyin(['tăng','nhụ'],'Sengru')).toBe(true);
+ expect(viMatchesPinyin(['xương','lê'],'Changli')).toBe(true);
+ expect(viMatchesPinyin(['thái','hòa'],'Taihe')).toBe(true);
+ expect(viMatchesPinyin(['mộc','thạnh'],'Mu Sheng')).toBe(true);
+ expect(viMatchesPinyin(['yên','kinh'],'Yanjing')).toBe(true);
  // In story: Tề Khương & Tống Tử resolve via note (7) rather than partial wrong word links (Qi/Song)
  expect(terms(a,query(a,'vi','Tề Khương'))).toEqual(['Jiang of Qi']);
  expect(terms(a,query(a,'vi','Tống Tử'))).toEqual(['Zi of Song']);

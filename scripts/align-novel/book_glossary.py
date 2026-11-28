@@ -91,9 +91,9 @@ def _context_key(artifact, group):
                  for l in ['vi', 'en'])
 
 
-# Function words and reference instructions are not stable bilingual terminology.
-_STOP = set('xem see the a an in on at of for to and or is was were this that then when '
-            'là và ở một có của đã với những các được ngày năm tháng'.split())
+# Function words, clause-initial linkers, and reference instructions are not stable bilingual terminology.
+_STOP = set('xem see the a an in on at of for to and or is was were this that then when but yet though as while again now after before since '
+            'là và ở một có của đã với những các được ngày năm tháng tuy cố vốn lại thì mà nên cũng không sẽ đang bị về rồi liền bèn'.split())
 
 
 def build_glossary(artifact, structures=None):

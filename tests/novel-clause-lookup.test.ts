@@ -621,3 +621,45 @@ it('takes the remainder of an enclosing clause pair even when nested sibling pai
  aOdd.groups[0].clausePairs=[{vi:ovp,en:oep,score:.75,margin:.4},{vi:[ovp[1]],en:[oep[1]],score:.7,margin:.3}];
  expect(query(aOdd,'en',oep[0]).passages.flatMap(p=>p.highlights)).toEqual([]);
 });
+it('absorbs a whole-sentence selection across a weak-margin group when links hold the sentence tightly inside it',()=>{
+ const vi='Đứa bé gào khóc lớn quá, mẹ chạy vội ra ôm lấy.',en='The child burst into loud tears, and his mother rushed out to hold him.';
+ const make=(score:number,margin:number,links:[string,string][])=>{
+  const a=plain(vi,en,{vi:[vi],en:[en]},links);a.groups[0].score=score;a.groups[0].margin=margin;return a;
+ };
+ const good=query(make(.47,-.02,[['Đứa bé','child'],['gào khóc','tears'],['mẹ','mother']]),'vi',{start:0,end:vi.length});
+ expect(good.passages.flatMap(p=>p.highlights.map(h=>en.slice(h.start,h.end)))).toEqual([en]);
+ const noLinks=query(make(.47,-.02,[]),'vi',{start:0,end:vi.length});
+ expect(noLinks.passages.flatMap(p=>p.highlights)).toEqual([]);
+ const tooWeak=query(make(.35,-.02,[['Đứa bé','child'],['gào khóc','tears'],['mẹ','mother']]),'vi',{start:0,end:vi.length});
+ expect(tooWeak.passages.flatMap(p=>p.highlights)).toEqual([]);
+});
+it('fills an unlinked content word inside a multi-word phrase from an unclaimed strong single-word phrase pair',()=>{
+ const vi='Hai tình gắn bó không rời.',en='Their hearts were so entwined together.';
+ const a=plain(vi,en,{vi:[vi],en:[en]},[['gắn bó','entwined']]);
+ a.groups[0].phrasePairs=[{vi:span(vi,'tình'),en:span(en,'hearts'),score:.72,margin:.2,from:'vi'}];
+ expect(query(a,'vi',span(vi,'Hai tình gắn bó')).passages.flatMap(p=>p.highlights.map(h=>en.slice(h.start,h.end)))).toEqual(['Their hearts were so entwined']);
+ expect(query(a,'en',span(en,'hearts were so entwined')).passages.flatMap(p=>p.highlights.map(h=>vi.slice(h.start,h.end)))).toEqual(['tình gắn bó']);
+ // Weak single-word phrase pairs must not fill unlinked words.
+ a.groups[0].phrasePairs=[{vi:span(vi,'tình'),en:span(en,'hearts'),score:.55,margin:.05,from:'vi'}];
+ expect(query(a,'vi',span(vi,'Hai tình gắn bó')).passages.flatMap(p=>p.highlights.map(h=>en.slice(h.start,h.end)))).toEqual(['entwined']);
+});
+it('absorbs a whole-sentence selection across comma-clause or 1-to-N sentence splits only when links anchor every part cleanly',()=>{
+ // EN complete sentence vs VI comma-separated clause inside a longer VI sentence
+ const vi='Đi hàng tuần đến bến sông, nghe giặc đóng giữ ở phủ lớn trơ trọi không quân cứu.';
+ const en='Earlier he traveled for weeks. There he heard that the foe held the great town, cut off and without help.';
+ const a=plain(vi,en,{vi:['Đi hàng tuần đến bến sông,','nghe giặc đóng giữ ở phủ lớn trơ trọi không quân cứu.'],en:['Earlier he traveled for weeks.','There he heard that the foe held the great town,','cut off and without help.']},[['nghe','heard'],['giặc','foe'],['đóng','held'],['lớn','great'],['quân','help']]);
+ const v0=span(vi,'Đi hàng tuần đến bến sông,'),e0=span(en,'Earlier he traveled for weeks.');
+ const v1=span(vi,'nghe giặc đóng giữ ở phủ lớn trơ trọi không quân cứu.'),e1=span(en,'There he heard that the foe held the great town,'),e2=span(en,'cut off and without help.');
+ a.groups=[
+  {id:'0',section:'story',score:.8,margin:.2,vi:v0,en:e0,parts:{vi:[v0],en:[e0]},links:[]},
+  {id:'1',section:'story',score:.72,margin:.1,vi:v1,en:{start:e1.start,end:e2.end},parts:{vi:[v1],en:[e1,e2]},links:a.groups[0].links.filter(l=>l.vi[0]>=v1.start),clausePairs:[{vi:[v1],en:[e1],score:.7,margin:.5}]},
+ ];
+ expect(query(a,'en',{start:e1.start,end:e2.end}).passages.flatMap(p=>p.highlights.map(h=>vi.slice(h.start,h.end)))).toEqual(['nghe giặc đóng giữ ở phủ lớn trơ trọi không quân cứu.']);
+ // If a single-clause target straddles a period into an unclosed next sentence, it must not absorb.
+ const viStraddle='Xong rồi. Làm người đàn ông,';
+ const enStraddle='It is all done and over.';
+ const b=plain(viStraddle,enStraddle,{vi:[viStraddle],en:['It is all done','and over.']},[['Xong','done']]);
+ b.groups[0].links.push({vi:[span(viStraddle,'rồi').start,span(viStraddle,'rồi').end],en:[span(enStraddle,'all').start,span(enStraddle,'all').end],score:.9});
+ b.groups[0].clausePairs=[];
+ expect(query(b,'en',{start:0,end:enStraddle.length}).passages.flatMap(p=>p.highlights)).toEqual([]);
+});

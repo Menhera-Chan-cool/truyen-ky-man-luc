@@ -191,7 +191,7 @@ def _decide(task,atoms,scores,limits,pairs,evidence=None):
         apart,nested=_rivals(scores,limits,pair,pairs)
         if pair['score']-apart<.03:continue
         window=(pair['vi'][0],len(pair['vi']),pair['en'][0],len(pair['en']));score=pair['score']
-        tied=[(s,w) for s,w in nested if s>pair['score']-.03]
+        tied=[(s,w) for s,w in nested if s>=.5 and s>pair['score']-.03]
         if tied:
             held={l:{k for other in pairs if other is not pair for k in other[l]} for l in SIDES}
             valid=[c for c in [(pair['score'],window)]+tied if _supported(scores,limits,size,c[1],held)]
@@ -431,19 +431,21 @@ def _gap_units(editions,units,l,a,b,limit,section='story',allow_breaks=False):
     """The skipped units lying in one gap between two groups: real units when known, else cut from the gap text."""
     from context_alignment import mask_references,slice16,u16
     if b<=a:return None
-    if units is not None:
-        found=[u for u in units[l] if u.get('section','story')==section and u['start']>=a and u['end']<=b]
-    else:
-        gap=slice16(editions[l]['text'],a,b);found=[]
-        for m in re.finditer(r'[^,;:.!?…]+[,;:.!?…]*',gap):
-            lead=len(m.group())-len(m.group().lstrip());seg=m.group().strip();start=a+u16(gap[:m.start()])+u16(m.group()[:lead])
-            if seg:found.append({'text':seg,'start':start,'end':start+u16(seg),'starts':list(range(start,start+u16(seg))),'ends':list(range(start+1,start+u16(seg)+1))})
+    found=[u for u in units[l] if u.get('section','story')==section and u['start']>=a and u['end']<=b] if units is not None else []
+    if not found:
+        gap=slice16(editions[l]['text'],a,b)
+        sa=a+u16(gap[:len(gap)-len(gap.lstrip())]);sb=a+u16(gap.rstrip())
+        # When fine() splits a sentence at punctuation, an orphaned tail stays strictly inside one unit of the same section.
+        if units is None or (sa<sb and any(u.get('section','story')==section and u['start']<=sa and u['end']>=sb for u in units[l])):
+            for m in re.finditer(r'[^,;:.!?…]+[,;:.!?…]*',gap):
+                lead=len(m.group())-len(m.group().lstrip());seg=m.group().strip();start=a+u16(gap[:m.start()])+u16(m.group()[:lead])
+                if seg:found.append({'text':seg,'start':start,'end':start+u16(seg),'starts':list(range(start,start+u16(seg))),'ends':list(range(start+1,start+u16(seg)+1))})
     found=[u for u in found if any(c.isalnum() for c in mask_references(u['text']))]
     if not found or len(found)>limit or (not allow_breaks and any(a<br<b for br in editions[l].get('breaks',[]))):return None
     return found
 
 
-ORPHAN_GAIN=.04;ORPHAN_UNITS=5  # sheet 22 card 11: three clauses after "Vậy sự hưng vong của Hán," were left out of every group because only two units could be adopted
+ORPHAN_GAIN=.04;ORPHAN_CONT_GAIN=.012;ORPHAN_UNITS=5  # sheet 22 card 11: three clauses after "Vậy sự hưng vong của Hán," were left out of every group because only two units could be adopted
 
 
 def adopt_orphans(item,contexts,encode,units=None,section='story'):
@@ -457,13 +459,17 @@ def adopt_orphans(item,contexts,encode,units=None,section='story'):
     claimed=set();changed={};jobs=[]
     for l in ['vi','en']:
         ordered=sorted(prose,key=lambda g:g[l+'Input']['parts'][0]['start'])
+        breaks=editions[l].get('breaks',[])
         for k,g in enumerate(ordered):
             first,last=g[l+'Input']['parts'][0]['start'],g[l+'Input']['parts'][-1]['end']
             before=ordered[k-1][l+'Input']['parts'][-1]['end'] if k else 0
             after=ordered[k+1][l+'Input']['parts'][0]['start'] if k+1<len(ordered) else u16(editions[l]['text'])
+            # Stay within g's own paragraph instead of discarding the gap when the next group starts a new paragraph.
+            left_lo=max((br for br in breaks if before<br<first),default=before)
+            right_hi=min((br for br in breaks if last<br<after),default=after)
             current=_group_units(g[l+'Input'])
             if current is None:continue
-            for side,(a,b) in (('left',(before,first)),('right',(last,after))):
+            for side,(a,b) in (('left',(left_lo,first)),('right',(last,right_hi))):
                 found=_gap_units(editions,units,l,a,b,ORPHAN_UNITS,section)
                 if found:jobs.append((g,l,side,found,current))
     if not jobs:return contexts
@@ -480,7 +486,9 @@ def adopt_orphans(item,contexts,encode,units=None,section='story'):
         base=float(memo[' '.join(clean(u['text']) for u in current)]@target)
         merged=found+current if side=='left' else current+found
         grown=float(memo[' '.join(clean(u['text']) for u in merged)]@target)
-        if grown>=.5 and grown-base>=ORPHAN_GAIN:scored.append((grown-base,id(g),l,side,found,merged,grown))
+        mid_sentence=not _TERMINAL.search(clean(found[-1]['text'] if side=='left' else current[-1]['text']))
+        need=ORPHAN_CONT_GAIN if mid_sentence else ORPHAN_GAIN
+        if grown>=.5 and grown-base>=need:scored.append((grown-base,id(g),l,side,found,merged,grown))
     result={id(g):g for g in contexts}
     for gain,gid,l,side,found,merged,grown in sorted(scored,key=lambda s:-s[0]):
         marks={(l,u['start']) for u in found}
