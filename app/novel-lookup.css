@@ -1,6 +1,12 @@
 .novel-lookup .reader-panel { width: min(460px,calc(100vw - 24px)); max-height: calc(100dvh - 130px); display: flex; flex-direction: column; overflow: hidden; padding-bottom: 16px; }
 .novel-lookup .lookup-scroll { flex: 1 1 auto; min-height: 0; overflow: auto; }
-.novel-lookup .lookup-actions { flex-shrink: 0; padding-top: 12px; border-top: 1px solid color-mix(in srgb,var(--reader-fg) 15%,transparent); }
+.novel-lookup .lookup-actions { flex-shrink: 0; display: flex; flex-wrap: wrap; gap: 8px; padding-top: 12px; border-top: 1px solid color-mix(in srgb,var(--reader-fg) 15%,transparent); }
+.novel-lookup .lookup-saved { margin: 12px 0; padding: 10px 12px; border-radius: 10px; background: color-mix(in srgb,var(--reader-fg) 6%,transparent); }
+.novel-lookup .lookup-saved-item { display: flex; align-items: flex-start; gap: 8px; padding: 8px 0; border-top: 1px solid color-mix(in srgb,var(--reader-fg) 12%,transparent); }
+.novel-lookup .lookup-saved-item:first-child { border-top: 0; padding-top: 0; }
+.novel-lookup .lookup-saved-open { flex: 1 1 auto; text-align: left; background: none; border: 0; padding: 0; color: inherit; cursor: pointer; font: 14px/1.5 "Literata Variable",Georgia,serif; }
+.novel-lookup .lookup-saved-open small { display: block; opacity: .75; margin-top: 2px; }
+.novel-lookup .lookup-saved-remove { flex-shrink: 0; min-width: 36px; min-height: 36px; background: none; border: 0; color: inherit; opacity: .65; cursor: pointer; }
 .novel-lookup .lookup-suggestion { margin: 8px 0 12px; }
 .novel-lookup .lookup-suggestion p { margin: 0 0 8px; }
 .novel-lookup .lookup-direction { font-size: 12px; opacity: .75; margin: 0 0 8px; }

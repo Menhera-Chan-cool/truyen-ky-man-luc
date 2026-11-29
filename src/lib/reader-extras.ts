@@ -160,3 +160,52 @@ export function validateFont(name: string, bytes: Uint8Array, size: number) {
     throw Error("Use a valid TTF, OTF, WOFF or WOFF2 font");
   return actual;
 }
+export type SavedLookup = {
+  id: string;
+  chapterId: string;
+  locale: Locale;
+  revision: number;
+  start: number;
+  end: number;
+  source: string;
+  target: string;
+  at: number;
+};
+export const SAVED_LOOKUPS_KEY = "saved-novel-lookups:v1";
+export const savedLookupId = (
+  chapterId: string,
+  locale: Locale,
+  start: number,
+  end: number,
+) => `${chapterId}:${locale}:${start}:${end}`;
+export function toggleSavedLookup(items: SavedLookup[], item: SavedLookup): SavedLookup[] {
+  return items.some((x) => x.id === item.id)
+    ? items.filter((x) => x.id !== item.id)
+    : [item, ...items].slice(0, 100);
+}
+export function parseSavedLookups(value: unknown): SavedLookup[] {
+  if (!Array.isArray(value)) return [];
+  return value
+    .filter(
+      (x): x is SavedLookup =>
+        !!x &&
+        typeof x.id === "string" &&
+        typeof x.chapterId === "string" &&
+        /^[a-z0-9-]{1,80}$/.test(x.chapterId) &&
+        ["vi", "en"].includes(x.locale) &&
+        Number.isSafeInteger(x.revision) &&
+        x.revision >= 1 &&
+        Number.isSafeInteger(x.start) &&
+        x.start >= 0 &&
+        Number.isSafeInteger(x.end) &&
+        x.end > x.start &&
+        typeof x.source === "string" &&
+        x.source.length > 0 &&
+        x.source.length <= 2000 &&
+        typeof x.target === "string" &&
+        x.target.length > 0 &&
+        x.target.length <= 4000 &&
+        Number.isFinite(x.at),
+    )
+    .slice(0, 100);
+}

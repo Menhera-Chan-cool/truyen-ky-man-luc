@@ -52,3 +52,40 @@ export async function readDownloadedAlignment(book:Book,id:string){
  const value=await readPreference(key);if(!value)return;
  const artifact=validateAlignmentArtifact(value);if(pairMatches(artifact,book,id))return artifact;
 }
+const memoryCache=new Map<string,AlignmentArtifact>(),inflight=new Map<string,Promise<AlignmentArtifact|undefined>>();
+function cacheKey(book:Book,id:string){
+ const c=book.chapters.find(x=>x.id===id);
+ return c?.vi?.kind==='text'&&c?.en?.kind==='text'?`${id}:${c.vi.revision}:${c.en.revision}`:undefined;
+}
+function remember(key:string,artifact:AlignmentArtifact){
+ memoryCache.delete(key);memoryCache.set(key,artifact);
+ if(memoryCache.size>2)memoryCache.delete(memoryCache.keys().next().value!);
+ return artifact;
+}
+export function cachedChapterAlignment(book:Book,id:string){
+ const key=cacheKey(book,id);return key?memoryCache.get(key):undefined;
+}
+export function warmChapterAlignment(book:Book,id:string):Promise<AlignmentArtifact|undefined>{
+ const key=cacheKey(book,id);if(!key)return Promise.resolve(undefined);
+ const hit=memoryCache.get(key);if(hit)return Promise.resolve(hit);
+ const running=inflight.get(key);if(running)return running;
+ const chapter=book.chapters.find(x=>x.id===id)!;
+ const task=(async()=>{
+  try{
+   const local=await readDownloadedAlignment(book,id);
+   if(local)return remember(key,local);
+   const metaRes=await fetch(`/api/novel-alignment/${id}?vi=${chapter.vi!.revision}&en=${chapter.en!.revision}`,{credentials:'omit'});
+   if(!metaRes.ok)return undefined;
+   const meta=await metaRes.json();
+   if(meta.state!=='ready'||!Number.isSafeInteger(meta.bytes)||meta.bytes<1||meta.bytes>16777216)return undefined;
+   const url=new URL(meta.url,location.origin),supabase=process.env.NEXT_PUBLIC_SUPABASE_URL;
+   const sameOrigin=url.origin===location.origin&&url.pathname===`/api/novel-alignment/${id}`;
+   const storage=supabase&&url.origin===new URL(supabase).origin&&url.pathname.startsWith('/storage/v1/object/sign/novel-alignments/');
+   if(!sameOrigin&&!storage)return undefined;
+   const rawRes=await fetch(url,{credentials:'omit'});if(!rawRes.ok)return undefined;
+   const raw=await rawRes.arrayBuffer();if(raw.byteLength!==meta.bytes)return undefined;
+   return remember(key,await verifyOfflineAlignment(raw,meta.sha256,book,id));
+  }catch{return undefined;}
+ })().finally(()=>inflight.delete(key));
+ inflight.set(key,task);return task;
+}
