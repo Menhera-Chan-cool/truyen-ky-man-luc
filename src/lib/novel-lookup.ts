@@ -280,7 +280,9 @@ function remainderTarget(g:AlignmentArtifact['groups'][number],unit:TextSpan,loc
 function wholeSentenceTargets(artifact:AlignmentArtifact,g:AlignmentArtifact['groups'][number],request:LookupRequest,targetLocale:Locale):{covered:TextSpan[];spans:TextSpan[];unmatched?:TextSpan[];grounded?:TextSpan[]}{
   const source=artifact.editions[request.locale],target=artifact.editions[targetLocale];
   const within=(span:TextSpan,l:Locale)=>!g.parts||g.parts[l].some(p=>span.start>=p.start&&span.end<=p.end);
-  const notes=g.section==='notes',sourceUnits=alignmentUnits(source,g[request.locale],request.locale,notes,artifact.refinementVersion===1).filter(p=>within(p,request.locale)),targets=alignmentUnits(target,g[targetLocale],targetLocale,notes,artifact.refinementVersion===1).filter(p=>within(p,targetLocale));
+  const notes=g.section==='notes';
+  const defaultUnits=(ed:AlignmentArtifact['editions'][Locale],l:Locale)=>alignmentUnits(ed,g[l],l,notes,artifact.refinementVersion===1).filter(p=>within(p,l));
+  let sourceUnits=defaultUnits(source,request.locale),targets=defaultUnits(target,targetLocale);
   const covered:TextSpan[]=[],spans:TextSpan[]=[];
   if(g.parts){let at=Math.max(request.start,g[request.locale].start),end=Math.min(request.end,g[request.locale].end);for(const p of g.parts[request.locale]){if(p.end<=at)continue;if(p.start>=end)break;if(/\p{L}/u.test(source.text.slice(at,Math.min(p.start,end))))return {covered,spans};at=Math.max(at,p.end);}if(/\p{L}/u.test(source.text.slice(at,end)))return {covered,spans};}
   if(g.kind==='lexical'||nameSelection(request.text))return {covered,spans};
@@ -290,6 +292,11 @@ function wholeSentenceTargets(artifact:AlignmentArtifact,g:AlignmentArtifact['gr
     const text=analysisText(source.text.slice(unit.start,unit.end),notes),first=text.search(/[\p{L}\p{N}]/u),last=[...text.matchAll(/[\p{L}\p{M}\p{N}]/gu)].at(-1)!;
     return selection.start<=unit.start+first&&selection.end>=unit.start+last.index+last[0].length;
   };
+  if(g.parts&&g.clausePairs?.length&&artifact.refinementVersion===1){
+    const partUnits=g.parts[request.locale],selParts=partUnits.filter(includes);
+    const coveredByPairs=g.clausePairs.filter(p=>trusted(p)&&p[request.locale].every(s=>s.start>=g[request.locale].start&&s.end<=g[request.locale].end&&within(s,request.locale)&&includes(s))&&p[targetLocale].every(s=>s.start>=g[targetLocale].start&&s.end<=g[targetLocale].end&&within(s,targetLocale))).flatMap(p=>p[request.locale]);
+    if(selParts.length&&selParts.every(u=>coveredByPairs.some(c=>c.start<=u.start&&c.end>=u.end))){sourceUnits=partUnits;targets=g.parts[targetLocale];}
+  }
   const selected=sourceUnits.filter(includes);
   if(g.clausePairs&&selected.length){
     if(!g.clausePairs.length)return {covered,spans,unmatched:selected};
@@ -705,7 +712,7 @@ function lookupBase(artifact:AlignmentArtifact,request:LookupRequest,useLabels:b
     if(around)return {status:'context-only',targetLocale,targetRevision:target.revision,passages:[{source:{start:request.start,end:request.end,text:request.text},target:{...around,text:target.text.slice(around.start,around.end),breaks:target.breaks?.filter(b=>b>around.start&&b<around.end)},highlights:[]}],unmatchedSource:[{start:request.start,end:request.end}]};
     return empty("unavailable");
   }
-  let uncertain=remaining.some(s=>source.text.slice(s.start,s.end).trim()),hasWords=false,incompleteWords=false,weakest=1,partial=false,phraseSuggestion:string|undefined,phraseSuggestionSpan:TextSpan|undefined;
+  let uncertain=remaining.some(s=>/[\p{L}\p{N}]/u.test(source.text.slice(s.start,s.end))),hasWords=false,incompleteWords=false,weakest=1,partial=false,phraseSuggestion:string|undefined,phraseSuggestionSpan:TextSpan|undefined;
   const passages:LookupPassage[]=[];
   const contexts:TextSpan[]=[];
   const unmatchedSource:TextSpan[]=[],full:boolean[]=[];
@@ -949,7 +956,7 @@ function lookupBase(artifact:AlignmentArtifact,request:LookupRequest,useLabels:b
       }
     }
     hasWords ||= highlights.length>0;
-    uncertain ||= g.score<.82||g.margin<.015;
+    uncertain ||= g.score<.55||g.margin<.015;
     const bounds=sentences.spans.length&&highlights.length?{start:Math.min(...highlights.map(s=>s.start)),end:Math.max(...highlights.map(s=>s.end))}:g[targetLocale];
     // A clause with no counterpart lies between two trusted pairs whose counterparts touch: that gap holds no text, so the whole counterpart of the group is the context.
     const grounded=sentences.unmatched?.length&&!looseWords?groundedContext(g,locale,targetLocale,sentences.unmatched,sentences.grounded??[],target.text):g[targetLocale];

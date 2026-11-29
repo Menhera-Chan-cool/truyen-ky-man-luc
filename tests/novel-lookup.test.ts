@@ -164,3 +164,24 @@ it('takes the closing quotation mark a highlight leaves out when the highlight o
  // a highlight that did not open the quotation is left as it is
  expect(marked(make(11)).every(t=>!t.endsWith("'"))).toBe(true);
 });
+it('keeps status as match when only punctuation lies outside matched groups and calibrates group score floor at 0.55',()=>{
+ const vi='Chàng nói:"Xin hãy đợi."',en='He said:"Please wait."';
+ const make=(score:number)=>({...artifact,editions:{vi:{...artifact.editions.vi,text:vi},en:{...artifact.editions.en,text:en}},groups:[
+  {...artifact.groups[0],id:'0',vi:{start:0,end:10},en:{start:0,end:8},score,margin:.1,links:[]},
+  {...artifact.groups[0],id:'1',vi:{start:11,end:23},en:{start:9,end:21},score,margin:.1,links:[]},
+ ]} as AlignmentArtifact);
+ const ask=(score:number)=>lookupArtifact(make(score),{chapterId:'chapter-1',locale:'en',revision:2,start:0,end:en.length,text:en}).status;
+ expect(ask(.65)).toBe('match');
+ expect(ask(.52)).toBe('uncertain');
+});
+it('uses trusted clausePairs over g.parts when parts split on em-dash instead of commas',()=>{
+ const vi='Sự hưng vong do trời, há lấy thành bại mà so?',en='Rise and fall rest with Heaven—how can one judge by victory or defeat?';
+ const viP=[{start:0,end:21},{start:22,end:vi.length}],enP=[{start:0,end:30},{start:30,end:en.length}];
+ const a={...artifact,refinementVersion:1 as const,editions:{vi:{...artifact.editions.vi,text:vi},en:{...artifact.editions.en,text:en}},groups:[{
+  ...artifact.groups[0],vi:{start:0,end:vi.length},en:{start:0,end:en.length},score:.72,margin:.15,parts:{vi:viP,en:enP},
+  clausePairs:[{vi:[viP[0]],en:[enP[0]],score:.9,margin:.25},{vi:[viP[1]],en:[enP[1]],score:.9,margin:.25}],links:[],
+ }]} as AlignmentArtifact;
+ const r=lookupArtifact(a,{chapterId:'chapter-1',locale:'en',revision:2,start:0,end:en.length,text:en});
+ expect(r.status).toBe('match');
+ expect(r.passages[0].highlights.map(h=>vi.slice(h.start,h.end))).toEqual([vi]);
+});
