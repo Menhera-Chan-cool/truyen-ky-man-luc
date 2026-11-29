@@ -12,8 +12,11 @@ import type {AlignmentArtifact} from './novel-lookup';
 import { mergeBackupNotes, type ReaderBackup } from "./reader-backup";
 import {
   mergeRecent,
+  mergeSavedLookups,
   parseRecent,
   parsePronunciations,
+  parseSavedLookups,
+  SAVED_LOOKUPS_KEY,
   type RecentPlace,
 } from "./reader-extras";
 let database: ReturnType<typeof openDB> | undefined;
@@ -128,6 +131,7 @@ export async function readDeviceBackup(): Promise<ReaderBackup> {
     rulesVi,
     rulesEn,
     recent,
+    savedLookups,
   ] = await Promise.all([
     tx.objectStore("preferences").get("reader"),
     tx.objectStore("progress").getAll(),
@@ -138,6 +142,7 @@ export async function readDeviceBackup(): Promise<ReaderBackup> {
     tx.objectStore("preferences").get("pronunciation:vi"),
     tx.objectStore("preferences").get("pronunciation:en"),
     tx.objectStore("preferences").get("recent:v1"),
+    tx.objectStore("preferences").get(SAVED_LOOKUPS_KEY),
   ]);
   await tx.done;
   return {
@@ -154,6 +159,7 @@ export async function readDeviceBackup(): Promise<ReaderBackup> {
       en: parsePronunciations(rulesEn ?? []),
     },
     recent: parseRecent(recent ?? []),
+    savedLookups: parseSavedLookups(savedLookups ?? []),
   };
 }
 export async function restoreDeviceBackup(
@@ -172,6 +178,17 @@ export async function restoreDeviceBackup(
     const notes = mergeBackupNotes(existing, backup.annotations);
     for (const note of notes.slice(existing.length))
       await tx.objectStore("annotations").put(note);
+    if (backup.savedLookups?.length) {
+      const existingSaved = parseSavedLookups(
+        (await tx.objectStore("preferences").get(SAVED_LOOKUPS_KEY)) ?? [],
+      );
+      await tx
+        .objectStore("preferences")
+        .put(
+          mergeSavedLookups(existingSaved, backup.savedLookups),
+          SAVED_LOOKUPS_KEY,
+        );
+    }
     if (restoreReading) {
       for (const p of backup.listening ?? [])
         await tx.objectStore("preferences").put(p, `listening:${p.locale}`);

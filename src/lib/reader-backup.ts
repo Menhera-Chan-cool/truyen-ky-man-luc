@@ -9,8 +9,10 @@ import { normalizeSettings } from "./reader";
 import {
   parsePronunciations,
   parseRecent,
+  parseSavedLookups,
   type PronunciationRule,
   type RecentPlace,
+  type SavedLookup,
 } from "./reader-extras";
 export const MAX_BACKUP_BYTES = 10 * 1024 * 1024;
 export type ReaderBackup = {
@@ -24,6 +26,7 @@ export type ReaderBackup = {
   listening?: ListeningProgress[];
   pronunciations?: { vi: PronunciationRule[]; en: PronunciationRule[] };
   recent?: RecentPlace[];
+  savedLookups?: SavedLookup[];
 };
 const bad = (): never => {
   throw new Error("Invalid reader backup");
@@ -190,6 +193,9 @@ export function parseReaderBackup(text: string): ReaderBackup {
           },
         }),
     ...(v.recent === undefined ? {} : { recent: parseRecent(v.recent) }),
+    ...(v.savedLookups === undefined
+      ? {}
+      : { savedLookups: parseSavedLookups(v.savedLookups) }),
   };
 }
 export function mergeBackupNotes(

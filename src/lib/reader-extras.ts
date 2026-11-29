@@ -209,3 +209,28 @@ export function parseSavedLookups(value: unknown): SavedLookup[] {
     )
     .slice(0, 100);
 }
+export function mergeSavedLookups(
+  existing: SavedLookup[],
+  incoming: SavedLookup[],
+): SavedLookup[] {
+  const seen = new Set(existing.map((x) => x.id));
+  return [...existing, ...incoming.filter((x) => !seen.has(x.id))]
+    .sort((a, b) => b.at - a.at)
+    .slice(0, 100);
+}
+export function savedLookupsToCsv(items: SavedLookup[]): string {
+  const cell = (s: string) => `"${s.replace(/"/g, '""').replace(/\r?\n/g, " ")}"`;
+  const rows = [
+    ["Source", "Target", "Chapter", "Direction", "SavedAt"].join(","),
+    ...items.map((x) =>
+      [
+        cell(x.source),
+        cell(x.target),
+        cell(x.chapterId),
+        cell(x.locale === "vi" ? "VI->EN" : "EN->VI"),
+        cell(new Date(x.at).toISOString()),
+      ].join(","),
+    ),
+  ];
+  return "\uFEFF" + rows.join("\r\n");
+}

@@ -12,7 +12,8 @@ import { footnoteSpeechText } from "../lib/footnotes";
 import { pronounceText, type PronunciationRule } from "../lib/reader-extras";
 import {speechVoice} from "../lib/speech-voices";
 const NO_RULES: PronunciationRule[] = [];
-type Segment = { text: string; offset?: number; plain?: boolean };
+export type SpeechSegment = { text: string; offset?: number; plain?: boolean; lang?: Locale };
+type Segment = SpeechSegment;
 function segments(
   root: HTMLElement | null,
   text?: string,
@@ -187,13 +188,13 @@ export function useSpeech(
       if (finished) onComplete?.();
       return;
     }
-    const c = config.current,voice=speechVoice(window.speechSynthesis.getVoices(),c.locale,c.voiceName);
+    const c = config.current,segLocale=item.lang??c.locale,voice=speechVoice(window.speechSynthesis.getVoices(),segLocale,segLocale===c.locale?c.voiceName:"");
     if(!voice){
       stop();refreshVoices();
-      c.onError(c.locale==="vi"?"Trình duyệt chưa cung cấp giọng tiếng Việt. Hãy cài hoặc chọn giọng Việt trong cài đặt chuyển văn bản thành giọng nói của điện thoại, rồi làm mới danh sách.":"No English voice is available in this browser. Install or select English voice data in your device text-to-speech settings, then refresh voices.");
+      c.onError(segLocale==="vi"?"Trình duyệt chưa cung cấp giọng tiếng Việt. Hãy cài hoặc chọn giọng Việt trong cài đặt chuyển văn bản thành giọng nói của điện thoại, rồi làm mới danh sách.":"No English voice is available in this browser. Install or select English voice data in your device text-to-speech settings, then refresh voices.");
       return;
     }
-    const spoken=pronounceText(speechText(item.text,c.shortPauses),c.pronunciationRules),u=new SpeechSynthesisUtterance(spoken.text);
+    const spoken=pronounceText(speechText(item.text,c.shortPauses),segLocale===c.locale?c.pronunciationRules:NO_RULES),u=new SpeechSynthesisUtterance(spoken.text);
     u.lang=voice.lang.replace(/_/g,"-");u.rate=c.rate;u.voice=voice;
     current.current = { utterance: u, segment: item, boundary: 0 };
     u.onboundary = (e) => {
@@ -351,12 +352,32 @@ export function useSpeech(
     setPlaying(true);
     launch.current(++generation.current);
   }
+  function speakSegments(items: SpeechSegment[]) {
+    stop();
+    if (!("speechSynthesis" in window)) {
+      onError(
+        locale === "vi"
+          ? "Trình duyệt này không hỗ trợ đọc giọng nói."
+          : "This browser does not support speech synthesis.",
+      );
+      return;
+    }
+    refreshVoices();
+    queue.current = items.filter((s) => s.text.trim().length > 0);
+    if (!queue.current.length) return;
+    completion.current = { eligible: false, locale };
+    index.current = 0;
+    running.current = true;
+    setPlaying(true);
+    launch.current(++generation.current);
+  }
   return {
     voices,
     playing,
     paused,
     supported,
     speak,
+    speakSegments,
     pause,
     resume,
     stop,

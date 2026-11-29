@@ -109,6 +109,7 @@ import dynamic from "next/dynamic";
 const PdfViewer=dynamic(()=>import("./PdfViewer"));
 import {loadNovelLookup} from '../lib/reader-modules';
 const NovelLookup=dynamic(loadNovelLookup);
+const SavedLookupsPanel=dynamic(()=>import("./SavedLookupsPanel"));
 import type {LookupRequest,ComparisonFocus} from "../lib/novel-lookup";
 import { useSpeech } from "./useSpeech";
 import {voiceMatchesLocale} from "../lib/speech-voices";
@@ -213,8 +214,10 @@ export default function Reader({
       | "recent"
       | "parallel"
       | "lookup"
+      | "saved"
       | null
     >(null),
+    [bilingualLoading, setBilingualLoading] = useState(false),
     [voiceQuery, setVoiceQuery] = useState(""),
     [auto, setAuto] = useState(false),
     [fullscreen, setFullscreen] = useState(false);
@@ -3099,6 +3102,12 @@ export default function Reader({
             </button>
             <button
               className="secondary-button"
+              onClick={() => togglePanel("saved")}
+            >
+              {L("Sổ tay đã lưu", "Saved lookups")}
+            </button>
+            <button
+              className="secondary-button"
               onClick={() => togglePanel("guide")}
             >
               {L("Hướng dẫn thao tác", "Reading guide")}
@@ -3164,6 +3173,22 @@ export default function Reader({
       )}
       {panel === "lookup" && lookupRequest?.chapterId===chapterId && lookupRequest.locale===locale && lookupRequest.revision===revision && (
         <NovelLookup request={lookupRequest} book={book} offline={offline} onClose={closePanel} onSelectRequest={setLookupRequest} onCompare={(focus)=>{setComparisonFocus(focus);setPanel('parallel');}}/>
+      )}
+      {panel === "saved" && (
+        <SavedLookupsPanel
+          locale={locale}
+          chapterId={chapterId}
+          revision={revision}
+          book={book}
+          onClose={closePanel}
+          onOpenLookup={(req) => {
+            setLookupRequest(req);
+            setPanel("lookup");
+          }}
+          onNavigate={(href) => {
+            window.location.assign(href);
+          }}
+        />
       )}
       {panel === "parallel" && (
         <ParallelReader
@@ -3460,6 +3485,47 @@ export default function Reader({
               </button>
             )}
           </div>
+          {!isPdf && chapter?.vi?.kind === "text" && chapter?.en?.kind === "text" && (
+            <button
+              type="button"
+              className="secondary-button"
+              style={{ width: "100%", marginTop: 8 }}
+              disabled={!speech.supported || bilingualLoading || !availableVoices.length}
+              onClick={async () => {
+                setBilingualLoading(true);
+                setMessage("");
+                try {
+                  const [{ warmChapterAlignment }, { buildBilingualSpeechQueue }] =
+                    await Promise.all([
+                      import("../lib/offline-alignment"),
+                      import("../lib/bilingual-speech"),
+                    ]);
+                  const art = await warmChapterAlignment(book, chapterId);
+                  if (!art) {
+                    setMessage(
+                      L(
+                        "Chưa tải được dữ liệu đối ứng cho chế độ đọc song ngữ.",
+                        "Alignment data is unavailable for bilingual reading.",
+                      ),
+                    );
+                    return;
+                  }
+                  const queue = buildBilingualSpeechQueue(art, locale);
+                  if (!queue.length) return;
+                  nextSpeech.current = null;
+                  setAuto(false);
+                  speech.speakSegments(queue);
+                } finally {
+                  setBilingualLoading(false);
+                }
+              }}
+            >
+              <Play size={16} />{" "}
+              {bilingualLoading
+                ? L("Đang chuẩn bị đọc song ngữ…", "Preparing bilingual reading…")
+                : L("Đọc song ngữ (VI → EN)", "Bilingual reading (EN → VI)")}
+            </button>
+          )}
           {!speech.playing &&
             !speech.paused &&
             listening &&
